@@ -23,6 +23,7 @@ describe.skipIf(!url)("channels with a real database", () => {
       linking: await import("../src/channels/linking"),
       otp: await import("../src/channels/verify/otp"),
       dispatcher: await import("../src/channels/dispatcher"),
+      channels: await import("../src/domain/channels"),
       voice: await import("../src/channels/voice-context"),
       webhook: await import("../src/routes/webhooks/telnyx-voice"),
       ...(await import("../src/domain")),
@@ -200,6 +201,88 @@ describe.skipIf(!url)("channels with a real database", () => {
     const [after] = await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.id, row!.id));
     expect(after!.status).toBe("failed");
     expect(after!.lastError).toBe("no phone number for recipient"); // real recordCallOutcome(failed) keeps the full reason
+  });
+
+  describe("canale di partenza della ricerca (D66)", () => {
+    const setup = async (opChannel: "telegram" | "pwa", opts: { telegramActive?: boolean } = {}) => {
+      const p = await newUser("player");
+      await M.db.insert(M.schema.channelLinks).values([
+        { userId: p.id, provider: "whatsapp", chatId: `+39333${String(Math.floor(Math.random() * 1e7)).padStart(7, "0")}`, isPrimary: true },
+        { userId: p.id, provider: "telegram", chatId: `tg-${randomUUID()}`, ...(opts.telegramActive === false ? { status: "revoked" as const } : {}) },
+      ]);
+      const [sr] = await M.db
+        .insert(M.schema.searches)
+        .values({ userId: p.id, snapshot: {}, mode: "auto", startAt: new Date(Date.now() + 86400_000), endAt: new Date(Date.now() + 90000_000) })
+        .returning();
+      await M.metering.startOperation({ type: "search", userId: p.id, searchId: sr!.id, channel: opChannel });
+      return { p, searchId: sr!.id };
+    };
+    const slot = { structureName: "Sporting", fieldName: "Campo 2", startAt: new Date().toISOString(), endAt: new Date().toISOString() };
+    const enqueue = async (kind: "player.booked" | "player.conflict" | "player.trial_ended", userId: string, payload: Record<string, unknown>, bookingId?: string) => {
+      const [row] = await M.db.insert(M.schema.notificationsOutbox).values({ kind, userId, bookingId, payload }).returning();
+      await M.dispatcher.processRow({ ...row!, attempts: 1 });
+    };
+    const bookingOf = async (searchId: string) => {
+      const [st] = await M.db.insert(M.schema.structures).values({ name: `S ${suffix} ${randomUUID().slice(0, 6)}` }).returning();
+      const [f] = await M.db.insert(M.schema.fields).values({ structureId: st!.id, name: "Campo T", footballType: 5, environment: "outdoor", price90Cents: 8000 }).returning();
+      const [b] = await M.db
+        .insert(M.schema.bookings)
+        .values({ code: `CC-${randomUUID().slice(0, 8)}`, structureId: st!.id, fieldId: f!.id, searchId, startAt: new Date(Date.now() + 86400_000), endAt: new Date(Date.now() + 90000_000), priceCents: 8000 })
+        .returning();
+      return b!.id;
+    };
+
+    it("player.booked con searchId: parte su Telegram (dove e' nata la ricerca), non su WhatsApp primario", async () => {
+      const { p, searchId } = await setup("telegram");
+      await enqueue("player.booked", p.id, { searchId, code: "CC-1", ...slot });
+      expect(sent.telegram).toHaveLength(1);
+      expect(sent.whatsapp).toHaveLength(0);
+      expect(sent.whatsappTemplates).toHaveLength(0);
+    });
+
+    it("player.conflict con il solo bookingId: la ricerca della prenotazione decide il canale -> Telegram", async () => {
+      const { p, searchId } = await setup("telegram");
+      const bookingId = await bookingOf(searchId);
+      await enqueue("player.conflict", p.id, { bookingId, code: "CC-1", reason: "closure", ...slot }, bookingId);
+      expect(sent.telegram).toHaveLength(1);
+      expect(sent.whatsapp).toHaveLength(0);
+      expect(sent.whatsappTemplates).toHaveLength(0);
+    });
+
+    it("prenotazione sostitutiva senza searchId: la ricerca arriva dalla sua operazione booking_commit -> Telegram", async () => {
+      const { p, searchId } = await setup("telegram");
+      const bookingId = await bookingOf(searchId);
+      await M.db.update(M.schema.bookings).set({ searchId: null }).where(eq(M.schema.bookings.id, bookingId));
+      await M.metering.startOperation({ type: "booking_commit", userId: p.id, searchId, bookingId, channel: "telegram" });
+      await enqueue("player.booked", p.id, { bookingId, code: "CC-2", ...slot }, bookingId);
+      expect(sent.telegram).toHaveLength(1);
+      expect(sent.whatsapp.length + sent.whatsappTemplates.length).toBe(0);
+    });
+
+    it("resolveSearchNoticeChannel: Telegram per la ricerca nata li', il principale per una nata nella PWA", async () => {
+      const t = await setup("telegram");
+      expect((await M.channels.resolveSearchNoticeChannel({ userId: t.p.id, searchId: t.searchId })).channel).toBe("telegram");
+      const w = await setup("pwa");
+      expect((await M.channels.resolveSearchNoticeChannel({ userId: w.p.id, searchId: w.searchId })).channel).toBe("whatsapp");
+    });
+
+    it("link Telegram revocato: l'avviso torna sul canale principale (WhatsApp)", async () => {
+      const { p, searchId } = await setup("telegram", { telegramActive: false });
+      await enqueue("player.booked", p.id, { searchId, code: "CC-1", ...slot });
+      expect(sent.telegram).toHaveLength(0);
+      expect(sent.whatsapp.length + sent.whatsappTemplates.length).toBe(1);
+    });
+
+    it("ricerca partita dalla PWA, e avviso di piano: restano sul principale (WhatsApp)", async () => {
+      const { p, searchId } = await setup("pwa");
+      await enqueue("player.booked", p.id, { searchId, code: "CC-1", ...slot });
+      expect(sent.telegram).toHaveLength(0);
+      expect(sent.whatsapp.length + sent.whatsappTemplates.length).toBe(1);
+      const t = await setup("telegram");
+      await enqueue("player.trial_ended", t.p.id, { searchId: t.searchId });
+      expect(sent.telegram).toHaveLength(0);
+      expect(sent.whatsapp.length + sent.whatsappTemplates.length).toBe(2);
+    });
   });
 
   describe("fallback su rifiuto definitivo del provider (Trello #41)", () => {

@@ -43,7 +43,7 @@ import { closingLabel } from "../domain/grid";
 import { otherDetailsMissing } from "../domain/conflict";
 import { retrySearchForBooking } from "../domain/retry-search";
 import { conflictConfirmText, otherReasonContext } from "../channels/templates";
-import { resolvePreferredChannel } from "../domain/channels";
+import { resolveSearchNoticeChannel } from "../domain/channels";
 import { bookingNoticeFor } from "../channels/booking-notice";
 import { requestBookingNotice } from "../domain/arbitration";
 import { CLOSURE_COPY, MOVE_DECLINE_CONFIRM_EXPIRED, MOVE_DECLINE_CONFIRM_LABEL, OVERWRITE_COPY, moveDeclineConfirm, moveDeclinedCancelled, openCopy, durationText } from "./copy";
@@ -115,14 +115,14 @@ const note = (t: TurnCtx, s: string) => t.notes.push(s);
 const NO_RECORDED = "Ricevuto, l'orario non è disponibile. Se vuoi, scrivimi l'intervallo realmente occupato e il motivo.";
 
 /**
- * The chat reply already carries the «Nessuna disponibilità» proposal: when the player's preferred channel is the one
- * of this turn (WhatsApp/Telegram), the outbox notice with the same sentence is retired so it is not sent twice.
+ * The chat reply already carries the «Nessuna disponibilità» proposal: when the channel the notice would go to (the search's
+ * origin channel if still linked, else the preferred one: D66) is the one of this turn (WhatsApp/Telegram), the outbox notice with the same sentence is retired so it is not sent twice.
  * The PWA keeps it (push). Best effort: a notice the dispatcher already took is not recalled.
  */
 async function retireExhaustedNotice(t: TurnCtx, searchId: string): Promise<void> {
   if (t.channel === "pwa") return;
-  const preferred = await resolvePreferredChannel({ userId: t.user.id });
-  if (preferred.channel !== t.channel) return;
+  const target = await resolveSearchNoticeChannel({ userId: t.user.id, searchId });
+  if (target.channel !== t.channel) return;
   await db
     .update(schema.notificationsOutbox)
     .set({ status: "sent", lastError: "answered_in_chat", sentAt: new Date() })

@@ -6,6 +6,7 @@
  * Giocatore (D14): link primario verificato, altrimenti solo PWA/push; mai telefono come canale PRINCIPALE. Unica eccezione: la chiamata
  * di ripiego di una richiesta di spostamento del gestore rimasta senza risposta (riga `move.fallback_call` col solo `userId`, composta dal
  * dispatcher sul suo `users.phone_e164`, finestra 09-21): non passa da `pickChannel`, che resta invariata.
+ * Gli avvisi di una ricerca e della sua prenotazione vanno sul canale da cui la ricerca e' partita, se ancora collegato (D66, nel dispatcher).
  *
  * `structures.preferred_channel` NON e' la fonte: resta una colonna "specchio" scritta dall'admin quando imposta il
  * canale preferito (che imposta `is_primary`). Si legge solo come ripiego, dopo il primario e prima del telefono, per i
@@ -14,7 +15,7 @@
  * provider RIFIUTA l'invio in modo definitivo, il dispatcher ritenta una volta sui canali messaggio restanti dello
  * stesso destinatario (`fallbackChannels`: WhatsApp -> Telegram -> Email); il telefono non e' mai un ripiego.
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { db as defaultDb, schema } from "../db/client";
 
 export type PreferredChannel = "whatsapp" | "telegram" | "email" | "phone";
@@ -181,4 +182,55 @@ export async function managersOf(structureId: string, db: typeof defaultDb = def
   const [s] = await db.select({ m: structures.managerUserId }).from(structures).where(eq(structures.id, structureId));
   const members = await db.select({ u: structureMembers.userId }).from(structureMembers).where(eq(structureMembers.structureId, structureId));
   return [...new Set([s?.m, ...members.map((m) => m.u)].filter((x): x is string => Boolean(x)))];
+}
+
+/**
+ * Ricerca a cui appartiene una prenotazione: `bookings.search_id`, altrimenti (prenotazione sostitutiva dopo un problema, senza
+ * `search_id`) quella della sua operazione `booking_commit` (docs/07 §11.1, come `cycleSearchId` in conflict.ts).
+ */
+export async function searchIdOfBooking(bookingId: string, db: typeof defaultDb = defaultDb): Promise<string | null> {
+  const { bookings, operations } = schema;
+  const [b] = await db.select({ searchId: bookings.searchId }).from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+  if (b?.searchId) return b.searchId;
+  const [op] = await db
+    .select({ searchId: operations.searchId })
+    .from(operations)
+    .where(and(eq(operations.type, "booking_commit"), eq(operations.bookingId, bookingId)))
+    .limit(1);
+  return op?.searchId ?? null;
+}
+
+/**
+ * D66: canale da cui il giocatore ha avviato la ricerca (`operations.channel` dell'operazione `search`), se e' WhatsApp/Telegram
+ * con il link ancora attivo (WhatsApp anche compreso nel piano). null = vale il canale principale.
+ */
+export async function searchOriginChannel(userId: string, searchId: string, db: typeof defaultDb = defaultDb): Promise<ResolvedChannel | null> {
+  const { users, operations, channelLinks } = schema;
+  const [op] = await db
+    .select({ channel: operations.channel })
+    .from(operations)
+    .where(and(eq(operations.searchId, searchId), eq(operations.type, "search")))
+    .orderBy(asc(operations.startedAt))
+    .limit(1);
+  const provider = op?.channel;
+  if (provider !== "whatsapp" && provider !== "telegram") return null;
+  const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!u || (provider === "whatsapp" && noWhatsAppOf(u))) return null;
+  const [l] = await db
+    .select({ chatId: channelLinks.chatId, externalUserId: channelLinks.externalUserId })
+    .from(channelLinks)
+    .where(and(eq(channelLinks.userId, userId), eq(channelLinks.provider, provider), eq(channelLinks.status, "active")))
+    .limit(1);
+  const address = l?.chatId ?? l?.externalUserId;
+  return address ? { channel: provider, address } : null;
+}
+
+/** Canale degli avvisi al giocatore su una ricerca o sulla sua prenotazione (D66): quello di partenza se valido, altrimenti il principale. */
+export async function resolveSearchNoticeChannel(
+  target: { userId: string; searchId?: string | null; bookingId?: string | null },
+  db: typeof defaultDb = defaultDb,
+): Promise<ResolvedChannel> {
+  const searchId = target.searchId ?? (target.bookingId ? await searchIdOfBooking(target.bookingId, db) : null);
+  const origin = searchId ? await searchOriginChannel(target.userId, searchId, db) : null;
+  return origin ?? (await resolvePreferredChannel({ userId: target.userId }, db));
 }

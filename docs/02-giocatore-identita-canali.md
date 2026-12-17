@@ -258,6 +258,10 @@ Regole:
 
 - Esiste **un solo canale principale** (`channel_links.is_primary`, unico per utente). Cambiarlo vale per le
   notifiche successive e non modifica snapshot né autorizzazioni già registrate.
+- **Gli avvisi di una ricerca restano nel canale da cui è partita (D66).** Se la ricerca nasce in una chat
+  WhatsApp o Telegram che non è il principale, opzioni, conferma, problemi e spostamenti di quella ricerca e della
+  sua prenotazione arrivano lì (e nella sua cronologia), non sul principale. Se quel canale non è più collegato
+  vale il principale. Gli avvisi di piano vanno sempre sul principale.
 - Un canale è selezionabile come principale **solo se è collegato**. Prima compare l'azione di collegamento.
 - Il canale email è disponibile solo con l'email verificata. Le risposte per email non fanno parte della demo:
   l'email invia comunicazioni, non è una chat con l'agente.

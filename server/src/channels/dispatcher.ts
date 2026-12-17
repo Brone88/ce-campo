@@ -19,6 +19,10 @@
  * non parte se il numero e' gia' in chiamata con noi, e il limite di chiamate simultanee di Telnyx (90042) rimanda
  * la riga di `phoneBusyDeferSec` secondi (Admin → Impostazioni) senza consumare tentativi; oltre MAX_BUSY_DEFERRALS passa alla policy di richiamata (no_answer).
  *
+ * Canale di partenza (D66): gli avvisi al giocatore su una ricerca o sulla sua prenotazione (player.booked, conflict...) vanno SOLO sul canale
+ * da cui la ricerca e' partita (`operations.channel` dell'operazione `search`), se e' WhatsApp/Telegram e il link e' ancora attivo; altrimenti sul
+ * principale. Cosi' la notizia finisce nella cronologia della chat giusta. Nessun doppione sul principale; gli avvisi di piano restano sul principale.
+ *
  * Avvio: `startOutboxDispatcher()` (una riga in src/index.ts). I job del task 3 NON devono fare
  * un secondo polling dello stesso outbox.
  */
@@ -38,7 +42,7 @@ import { whatsappExcluded } from "../domain/plans";
 import { sendPush } from "./push";
 import { pushReachable } from "./push-ack";
 import { waWindowOpen } from "./wa-window";
-import { fallbackChannelsFor, resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
+import { fallbackChannelsFor, resolvePreferredChannel, searchIdOfBooking, searchOriginChannel, type ResolvedChannel } from "../domain/channels";
 import { nextCallTime, nextDefaultCallTime } from "../domain/phone";
 import { publishCheckProgress } from "../domain/progress";
 import { audit } from "../domain/tx";
@@ -566,7 +570,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
     } else {
       const resolved = await resolvePreferredChannel({ userId: row.userId, structureId: row.structureId });
       userId ??= resolved.userId;
-      target = resolved;
+      target = (await originTarget(row, kind, payload, resolved)) ?? resolved;
     }
 
     if (target.channel === "phone" && PHONE_CALL_KINDS.has(kind)) {
@@ -845,6 +849,26 @@ function isPhoneBusy(e: unknown, row: OutboxRow, kind: NotificationKind): boolea
   return row.channel !== "pwa" && TELNYX_BUSY_CODES.has(String(e.code));
 }
 
+async function linkedAddress(userId: string, provider: "whatsapp" | "telegram"): Promise<string | undefined> {
+  const [l] = await db
+    .select({ chatId: schema.channelLinks.chatId, externalUserId: schema.channelLinks.externalUserId })
+    .from(schema.channelLinks)
+    .where(and(eq(schema.channelLinks.userId, userId), eq(schema.channelLinks.provider, provider), eq(schema.channelLinks.status, "active")))
+    .limit(1);
+  return l?.chatId ?? l?.externalUserId ?? undefined;
+}
+
+/** D66: canale da cui e' partita la ricerca, per gli avvisi del giocatore su ricerca/prenotazione (undefined = il principale). */
+async function originTarget(row: OutboxRow, kind: NotificationKind, payload: Record<string, unknown>, resolved: ResolvedChannel): Promise<ResolvedChannel | undefined> {
+  if (!row.userId || !PLAYER_KINDS.has(kind)) return undefined;
+  const scope = PLAYER_PUSH_TARGET[kind as PlayerKind];
+  if (scope !== "search" && scope !== "booking") return undefined;
+  const bookingId = row.bookingId ?? str(payload.bookingId);
+  const searchId = str(payload.searchId) ?? (bookingId ? await searchIdOfBooking(bookingId) : null);
+  const origin = searchId ? await searchOriginChannel(row.userId, searchId) : null;
+  return origin && origin.channel !== resolved.channel ? origin : undefined;
+}
+
 async function forcedTarget(channel: string, resolved: ResolvedChannel, row: OutboxRow): Promise<ResolvedChannel> {
   if (channel === "phone") {
     // the player of a move call is dialed on their own number, whatever else resolves (never the structure's phone)
@@ -871,12 +895,7 @@ async function forcedTarget(channel: string, resolved: ResolvedChannel, row: Out
     if (channel === "whatsapp" && !PLAN_EXIT_KINDS.has(row.kind as NotificationKind) && (await whatsappExcluded(row.userId))) {
       throw new ProviderError("recipient's plan has no whatsapp", channel, false, "no_channel");
     }
-    const [l] = await db
-      .select({ chatId: schema.channelLinks.chatId, externalUserId: schema.channelLinks.externalUserId })
-      .from(schema.channelLinks)
-      .where(and(eq(schema.channelLinks.userId, row.userId), eq(schema.channelLinks.provider, channel), eq(schema.channelLinks.status, "active")))
-      .limit(1);
-    const address = l?.chatId ?? l?.externalUserId;
+    const address = await linkedAddress(row.userId, channel);
     if (address) return { channel, address };
   }
   throw new ProviderError(`recipient has no ${channel} channel`, channel, false, "no_channel");
