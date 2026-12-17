@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { StructureNoticeView } from "@cecampo/shared";
@@ -121,6 +121,13 @@ export function GestoreNoticeForm() {
   const [period, setPeriod] = useState(false);
   const [from, setFrom] = useState(nextHalfHour);
   const [to, setTo] = useState("");
+  // la fine già passata si segnala subito, anche se il tempo scorre con il form aperto
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!period || !to) return;
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [period, to]);
   // una chiave per tentativo, riusata nei retry: un doppio tocco non pubblica due avvisi
   const key = useRef(newIdempotencyKey());
   const fields = structure.data?.fields ?? [];
@@ -141,7 +148,8 @@ export function GestoreNoticeForm() {
     },
   });
   const change = () => (key.current = newIdempotencyKey());
-  const periodError = period && from && to && new Date(to).getTime() <= new Date(from).getTime() ? t("gestore.notice.periodOrder") : undefined;
+  const endMs = period && to ? new Date(to).getTime() : NaN;
+  const periodError = !period || !to ? undefined : from && endMs <= new Date(from).getTime() ? t("gestore.notice.periodOrder") : endMs <= now ? t("gestore.notice.periodPast") : undefined;
   const valid = text.trim().length >= 3 && (!period || (!!from && !!to && !periodError));
   const infoParts = !period
     ? [t("gestore.notice.info"), days > 1 ? t("gestore.notice.infoNotify", { n: days }) : days === 1 ? t("gestore.notice.infoNotifyOne") : ""]
@@ -182,7 +190,7 @@ export function GestoreNoticeForm() {
               {(id) => <FieldInput id={id} type="datetime-local" aria-required value={from} onChange={(e) => (setFrom(e.target.value), change())} />}
             </FieldBox>
             <FieldBox label={t("gestore.notice.periodTo")} error={periodError}>
-              {(id) => <FieldInput id={id} type="datetime-local" aria-required min={from || undefined} value={to} onChange={(e) => (setTo(e.target.value), change())} />}
+              {(id) => <FieldInput id={id} type="datetime-local" aria-required min={from || undefined} value={to} onChange={(e) => (setTo(e.target.value), setNow(Date.now()), change())} />}
             </FieldBox>
           </div>
         )}

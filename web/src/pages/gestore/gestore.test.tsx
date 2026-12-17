@@ -2278,6 +2278,20 @@ describe("nuovo avviso di struttura (Trello #63)", () => {
     expect(body.endsAt).toBe(new Date("2030-12-17T15:30").toISOString());
   });
 
+  test("«Solo per un periodo»: una fine già passata si segnala subito e non si pubblica", async () => {
+    const f = stubFetch(api(7));
+    open();
+    fireEvent.change(await screen.findByLabelText("Avviso"), { target: { value: "Docce guaste" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Solo per un periodo" }));
+    fireEvent.change(screen.getByLabelText("Dal"), { target: { value: "2020-01-10T14:00" } });
+    fireEvent.change(screen.getByLabelText("Al"), { target: { value: "2020-01-10T15:30" } });
+    expect(screen.getByText("Questo periodo è già finito.")).toBeInTheDocument();
+    const send = screen.getByRole("button", { name: "Pubblica avviso" });
+    expect(send).toBeDisabled();
+    fireEvent.click(send);
+    expect(calls(f, "/api/gestore/notices").filter((c) => (c[1] as RequestInit | undefined)?.method === "POST")).toHaveLength(0);
+  });
+
   test("campo non più esistente: toast dedicato", async () => {
     const f = stubFetch(api(0, () => new Response(JSON.stringify({ error: "field_not_found" }), { status: 400 })));
     open();
