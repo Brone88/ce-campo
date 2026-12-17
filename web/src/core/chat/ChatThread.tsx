@@ -56,6 +56,8 @@ function MessageView({ message, onAction, disabled, groups }: { message: ChatMes
     const src = groups?.source(w);
     const { state, label } = liveStatus(w, src, t);
     // la fascia che scorre solo con lo stato vivo «in verifica» di una ricerca attiva: quello salvato non dice niente di adesso
+    // l'opzione di una ricerca da cui è nata la prenotazione: resta come storico, neutra; il verde è della riga della prenotazione
+    if (state === "booked" && w.refs?.searchId) return { title: w.title, status: t("result.status.chosen") };
     return { title: w.title, status: label ?? t(`result.status.${state}`), pending: state === "pending" && src !== undefined && "option" in src && isActiveSearch(src.status), booked: state === "booked" };
   };
   // fissata: apre la sua barra; altrimenti il dettaglio della ricerca o della prenotazione

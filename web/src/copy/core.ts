@@ -37,6 +37,7 @@ export const core = {
   "result.status.pending": "Verifica in corso", // TODO(copy:29:252)
   "result.status.available": "Disponibile, non riservato", // TODO(copy:29:256)
   "result.status.booked": "Prenotato", // TODO(copy:29:260)
+  "result.status.chosen": "Scelto", // opzione della ricerca da cui è nata la prenotazione (riga di riferimento)
   "result.status.unavailable": "Non disponibile", // TODO(copy:29:264)
   "result.status.lost": "Assegnato ad altri", // TODO(copy:29:268)
   "result.status.external": "Occupazione esterna", // TODO(copy:29:272)

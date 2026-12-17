@@ -968,7 +968,7 @@ describe("Scheda fissata (#125)", () => {
     await waitFor(() => expect(refRows()).toHaveLength(1));
     expect(container.querySelectorAll("article")).toHaveLength(0);
     release();
-    await waitFor(() => expect(within(refRows()[0]!).getByText("Prenotato")).toBeInTheDocument());
+    await waitFor(() => expect(within(refRows()[0]!).getByText("Scelto")).toBeInTheDocument());
     w.stop();
     expect(w.seen.every((c) => c === 0)).toBe(true);
   });
