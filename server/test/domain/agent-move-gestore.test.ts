@@ -192,7 +192,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     expect(seen.pop()).toContain("start_not_aligned");
     await run({ booking: x.b.code, date: romeYmd(slot(191, 22)), time: "22:00" }); // una proposta valida, poi una richiesta gia' in attesa
     expect(seen.pop()).toContain("confirmation_requested");
-    expect((await requestMove({ bookingId: x.b.id, startAt: slot(191, 23), oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId) })).status).toBe("requested");
+    expect((await requestMove({ bookingId: x.b.id, startAt: slot(191, 22, 30), oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId) })).status).toBe("requested");
     await run({ booking: x.b.code, date: romeYmd(slot(191, 21)), time: "21:00" });
     expect(seen.pop()).toContain("request_pending");
     expect(Object.values(scopeOf(await convOf("pwa", x.s.gestoreId)).proposals).length).toBe(1); // solo la proposta valida di prima

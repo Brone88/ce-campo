@@ -514,7 +514,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     const start = slot(19);
     await search(p.id, start);
     const check = (await checkFor(a.id, start))!;
-    const to = plus(start, 270);
+    const to = plus(start, 180); // fino alla chiusura (23:00): oltre si taglia (D65)
     expect(await answerCheck({ checkId: check.id, answer: "no", busyFrom: start, busyTo: to, actor: gestoreActor(s.gestoreId) })).toEqual({ status: "applied" });
     const [ev] = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, a.id));
     expect([ev!.startAt.getTime(), ev!.endAt.getTime()]).toEqual([start.getTime(), to.getTime()]);

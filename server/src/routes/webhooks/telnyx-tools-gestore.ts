@@ -312,6 +312,14 @@ export function registerGestoreTools(router: Router, kit: ToolKit, raw: RequestH
         return clarify(res, VOICE_MOVE.inPast);
       case "start_not_aligned":
         return clarify(res, VOICE_MOVE.notHalfHour);
+      case "outside_hours": {
+        const say = (hhmm: string, end = false) => {
+          const { hour, minute } = parseHHMM(hhmm);
+          if (end && hour === 0 && minute === 0) return "24";
+          return minute === 0 ? String(hour) : `${hour}:${String(minute).padStart(2, "0")}`;
+        };
+        return clarify(res, VOICE_MOVE.outsideHours(say(chk.times.openingTime), say(chk.times.closingTime, true)));
+      }
       case "same_slot":
         return clarify(res, VOICE_MOVE.sameSlot);
       case "invalid_field":

@@ -1833,6 +1833,8 @@ describe("record-structure-response: orario libero alternativo (Trello #99)", ()
   async function scene(names = ["Campo A", "Campo B"], hour = 17) {
     const d = day++;
     const s = await world.structure();
+    // (D65) a check starting at 23:00 or 00:00 needs the start inside the opening window: open all day
+    if (hour === 23 || hour === 0) await db.update(schema.structures).set({ openingTime: "00:00", closingTime: "00:00" }).where(eq(schema.structures.id, s.id));
     const fs: Awaited<ReturnType<typeof world.field>>[] = [];
     for (const n of names) fs.push(await world.field(s.id, { name: n }));
     const p = await world.player({ order: fs.map((f) => f.id), radiusKm: 48 });

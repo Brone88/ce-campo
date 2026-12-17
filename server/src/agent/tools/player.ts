@@ -5,6 +5,8 @@ import { FOOTBALL_TYPES, FootballTypeSchema, type ChatWidget } from "@cecampo/sh
 import { forPlayer } from "../../domain/change-requests";
 import { activeNotesOf, activeStructureNotices, getActiveSearch, getRecentNoAvailability, loadCatalog, pendingMoveRequestsOf, pendingRequestRow, previewSearch, structureOrder, verificationMissing } from "../../domain";
 import { domainConfig, SLOT_MS } from "../../domain/config";
+import { closingLabel, gridTimesOf, startInWindow } from "../../domain/grid";
+import { db } from "../../db/client";
 import { isHalfHour, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { matchByName, stripLeadingArticles } from "../../domain/names";
 import { setPlayerHome } from "../../domain/prefs";
@@ -563,6 +565,8 @@ export const playerTools = [
       if (start.getTime() <= Date.now()) return { status: "start_in_past" };
       if (!isHalfHour(start)) return { status: "start_not_aligned", hint: "le partite iniziano solo all'ora esatta o alla mezz'ora (es. 18:00 o 18:30): chiedi quale orario vicino va bene" };
       if (start.getTime() === b.startAt.getTime()) return { status: "same_slot" };
+      const times = await gridTimesOf(db, b.fieldId);
+      if (!startInWindow(start, times)) return { status: "outside_hours", hint: `l'orario e' fuori dagli orari di apertura della struttura (dalle ${times.openingTime} alle ${closingLabel(times.closingTime)}): l'inizio deve cadere dentro; chiedi un altro orario` };
       if (await pendingRequestRow(b.id)) return { status: "request_pending", booking: b.code };
       const id = newId();
       t.conv.scope.proposals[id] = { kind: "move", id, bookingId: b.id, startAt: start.toISOString(), ...(a.note?.trim() ? { note: a.note.trim() } : {}), createdAt: new Date().toISOString() };

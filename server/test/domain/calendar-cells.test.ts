@@ -105,6 +105,17 @@ describe("calendario a celle da mezz'ora", () => {
     expect(other.slots).toHaveLength(18);
   });
 
+  it("5b. la coda di qualcosa iniziato il giorno prima non allarga il giorno dopo (#146)", async () => {
+    const x = await setup();
+    await insertBooking(w, x.s, x.f.id, slot(DAY, 23), 90); // 23:00-00:30
+    const next = await getCalendar(x.s.id, x.f.id, slot(DAY + 1, 0), slot(DAY + 2, 0));
+    expect(next.slots).toHaveLength(18);
+    expect(hm(next.slots[0]!.startAt)).toBe("14:00");
+    // il giorno in cui inizia si allarga fino alla fine vera
+    const day = await cal(x);
+    expect(day.slots.at(-1)!.endAt).toEqual(slot(DAY + 1, 0));
+  });
+
   it("6. fieldsCalendar (agente) resta sulla griglia ancorata e non propone inizi diversi da :00/:30", async () => {
     const x = await setup();
     await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(DAY, 14), to: slot(DAY, 15, 15), actor: x.actor } as never);

@@ -66,6 +66,16 @@ export function dayBounds(day: YMD, t: GridTimes): { open: Date; close: Date } |
   return close > open ? { open, close } : null;
 }
 
+/** L'inizio cade dentro la finestra di apertura del suo giorno locale (apertura <= inizio < chiusura); la fine puo' sforare la chiusura. */
+export function startInWindow(start: Date, t: GridTimes): boolean {
+  const p = utcToLocal(start, t.timezone);
+  const b = dayBounds({ year: p.year, month: p.month, day: p.day }, t);
+  return !!b && b.open <= start && start < b.close;
+}
+
+/** A closing time as shown to people: «00:00» is midnight, written «24:00». */
+export const closingLabel = (closing: string): string => (closing === "00:00" ? "24:00" : closing);
+
 const strictOverlap = (aS: Date, aE: Date, bS: Date, bE: Date) => aS < bE && bS < aE;
 
 /**

@@ -86,6 +86,7 @@ export const app = {
   "form.showPassword": "Mostra password",
   "form.hidePassword": "Nascondi password",
   "form.startNotAligned": "Scegli un orario alle :00 o alle :30.", // TODO(copy:app) — #123
+  "form.outsideHours": "Quest'orario è fuori dagli orari di apertura della struttura.", // TODO(copy:app) — #146
   "form.invalidDate": "Scegli una data e un’ora future.", // TODO(copy:app)
 
   // Righe per struttura (ricerca, riepilogo, preferenze): testi che il design non scrive

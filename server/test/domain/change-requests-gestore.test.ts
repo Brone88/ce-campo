@@ -107,7 +107,7 @@ describe.skipIf(!hasDb)("richieste di spostamento del gestore (Trello #79/#80 S7
     expect(events).toContainEqual({ type: "booking.updated", bookingId: x.b.id, structureId: x.s.id, userId: x.p.id });
     // la prenotazione non cambia; una sola richiesta in attesa
     expect(await bookingRow(x.b.id)).toMatchObject({ status: "BOOKED", fieldId: x.f.id, priceCents: 8000 });
-    expect(await ask(x, slot(11, 23))).toEqual({ status: "request_pending" });
+    expect(await ask(x, slot(11, 22, 30))).toEqual({ status: "request_pending" });
     // lo stesso tentativo di nuovo: duplicato
     expect(await ask(x, to)).toEqual({ status: "duplicate" });
     expect(await auditOf(x.b.id, "booking.move.requested")).toHaveLength(1);

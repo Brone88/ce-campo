@@ -58,6 +58,7 @@ export function MoveRequest() {
       else if (code === "same_slot") setError(t("player.move.sameSlot"));
       else if (code === "start_in_past" || code === "invalid_start") setError(t("form.invalidDate"));
       else if (code === "start_not_aligned") setError(t("form.startNotAligned"));
+      else if (code === "outside_hours") setError(t("form.outsideHours"));
       else if (code === "booking_not_active" || code === "disabled") toast(t("player.move.notActive"));
       else toast(t("err.generic"));
       if (code === "request_pending" || code === "booking_not_active") void qc.invalidateQueries({ queryKey: ["bookings"] });

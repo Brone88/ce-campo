@@ -360,6 +360,7 @@ export function GestoreMoveForm() {
       else if (code === "same_slot") setError(t("gestore.move.sameSlot"));
       else if (code === "start_in_past" || code === "invalid_start") setError(t("form.invalidDate"));
       else if (code === "start_not_aligned") setError(t("form.startNotAligned"));
+      else if (code === "outside_hours") setError(t("form.outsideHours"));
       else if (code === "old_slot_note_required") setTried(true);
       else if (code === "booking_not_active") toast(t("gestore.note.notActive"));
       else if (code === "no_player") toast(t("gestore.note.noPlayer"));

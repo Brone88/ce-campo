@@ -215,7 +215,9 @@ export async function getCalendar(
       let lo: Date | null = b ? floorHalfHour(b.open, tz) : null;
       let hi: Date | null = b ? ceilHalfHour(b.close, tz) : null;
       const widen = (s: Date, e: Date) => {
-        const cs = s < dayStart ? dayStart : s;
+        // la coda di qualcosa iniziato il giorno prima non allarga questo giorno
+        if (s < dayStart) return;
+        const cs = s;
         const ce = e > dayEnd ? dayEnd : e;
         if (cs >= ce) return;
         const f = floorHalfHour(cs, tz);

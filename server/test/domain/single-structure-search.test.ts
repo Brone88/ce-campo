@@ -66,6 +66,31 @@ describe("ricerca su una sola struttura", () => {
     expect(pv.effectiveFirstChoiceStructureId).toBe(x.s.id);
   });
 
+  it("orari di apertura (#146): ricerca singola fuori finestra = outside_hours; l'inizio dentro con la fine oltre la chiusura va bene", async () => {
+    const x = await setup();
+    const p = await w.player({ radiusKm: 1, at: { lat: 0, lng: 0 } });
+    expect(await createSearch(p.id, { startAt: slot(3, 23), structureId: x.s.id })).toEqual({ ok: false, error: "outside_hours" });
+    expect(await previewSearch(p.id, { startAt: slot(3, 13, 30), structureId: x.s.id })).toEqual({ error: "outside_hours" });
+    const r = await createSearch(p.id, { startAt: slot(3, 22, 30), structureId: x.s.id });
+    expect(r.ok).toBe(true);
+  });
+
+  it("orari di apertura (#146): piu' strutture, quella chiusa a quell'ora esce dalla ricerca e in anteprima e' «Chiuso»", async () => {
+    const x = await setup();
+    await db.update(schema.structures).set({ closingTime: "21:00" }).where(eq(schema.structures.id, x.other.id));
+    const p = await w.player();
+    const at = slot(4, 22);
+    const pv = await previewSearch(p.id, { startAt: at });
+    if ("error" in pv) throw new Error(pv.error);
+    expect(pv.list.map((s) => s.structureId)).not.toContain(x.other.id);
+    expect(pv.list.map((s) => s.structureId)).toContain(x.s.id);
+    const c = pv.candidates.find((s) => s.structureId === x.other.id);
+    expect(c).toMatchObject({ availability: "closed", closedReason: null });
+    const r = await createSearch(p.id, { startAt: at });
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    expect(r.search.options.map((o) => o.structureId)).not.toContain(x.other.id);
+  });
+
   it("errori: calendario spento, struttura sconosciuta o non attiva, formato senza campi", async () => {
     const x = await setup();
     const p = await w.player();

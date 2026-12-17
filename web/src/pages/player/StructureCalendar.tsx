@@ -132,6 +132,7 @@ export function StructureCalendar() {
       else if (code === "verification_required") completeVerifications();
       else if (code === "no_eligible_fields") toast(t("player.calendar.error.noFields"));
       else if (code === "start_not_aligned") toast(t("form.startNotAligned"));
+      else if (code === "outside_hours") toast(t("form.outsideHours"));
       else if (code === "calendar_hidden") {
         toast(t("player.calendar.error.hidden"));
         setChosen(null);

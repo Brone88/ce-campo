@@ -5,6 +5,7 @@ import { otherDetailsMissing } from "../../domain/conflict";
 import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, dayRange, eventFlags, groupRuns } from "../../domain";
 import { db, schema } from "../../db/client";
 import { and, eq } from "drizzle-orm";
+import { closingLabel } from "../../domain/grid";
 import { resolveFreeInterval, type FreeIntervalCode } from "../../domain/checkAlternative";
 import { cleanEventNote } from "../../domain/external";
 import { CLOSURE_COPY, OVERWRITE_COPY, moveCopy, openCopy } from "../copy";
@@ -767,6 +768,7 @@ export const gestoreTools = [
       if (chk.status === "booking_not_active" || chk.status === "no_player" || chk.status === "request_pending") return { status: chk.status, booking: b.code };
       if (chk.status === "invalid_date_time") return { status: "invalid_date_time", hint: "chiedi di nuovo giorno e ora" };
       if (chk.status === "start_not_aligned") return { status: "start_not_aligned", hint: "le partite iniziano solo all'ora esatta o alla mezz'ora (es. 18:00 o 18:30): chiedi quale orario vicino va bene" };
+      if (chk.status === "outside_hours") return { status: "outside_hours", hint: `l'orario e' fuori dagli orari di apertura della struttura (dalle ${chk.times.openingTime} alle ${closingLabel(chk.times.closingTime)}): l'inizio deve cadere dentro; chiedi un altro orario` };
       if (chk.status === "invalid_field") return { status: "invalid_field", hint: "il campo deve essere attivo, della stessa struttura e con lo stesso formato", fields: chk.info.targets.map((f) => ({ id: f.id, name: f.name })) };
       if (chk.status !== "ok") return { status: chk.status };
       const { start, info, toFieldId, target } = chk;

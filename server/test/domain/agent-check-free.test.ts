@@ -53,9 +53,11 @@ describe.skipIf(!hasDb)("answer_check with another free interval (Trello #126)",
   const legsOf = (searchId: string) => db.select().from(schema.searchOptions).where(eq(schema.searchOptions.searchId, searchId));
 
   /** `fieldCount` fields of the format; a player waiting for 20:00 on the first; optionally a booking at 21:30 on it (a «no» 18:00-23:00 covers it). */
-  async function scene(fieldCount: 1 | 2, withBooking = false, at: [number, number] = [20, 0]) {
+  async function scene(fieldCount: 1 | 2, withBooking = false, at: [number, number] = [20, 0], allDay = false) {
     const d = day++;
     const s = await w.structure();
+    // (D65) a search starting at 23:00 needs the start inside the opening window
+    if (allDay) await openAllDay(s.id);
     const f = await w.field(s.id);
     const g = fieldCount === 2 ? await w.field(s.id) : undefined;
     const booked = withBooking ? await bookedSlot(w, s, f, slot(d, 21, 30)) : undefined;
@@ -215,18 +217,18 @@ describe.skipIf(!hasDb)("answer_check with another free interval (Trello #126)",
   });
 
   it("a check crossing midnight: busy 23:00-00:30 and free 00:30-02:00 on the day after", async () => {
-    const x = await scene(1, false, [23, 0]);
-    await openAllDay(x.s.id);
+    const x = await scene(1, false, [23, 0], true);
     const { out } = await x.call({ busy_from_time: "23:00", busy_to_time: "00:30", free_from_time: "00:30", free_to_time: "02:00" });
     expect(out).toMatchObject({ status: "applied", free: { from: "00:30", to: "02:00", opened: true } });
-    expect(await x.row()).toMatchObject({ occupiedFrom: slot(x.d, 23), occupiedTo: slot(x.d + 1, 0, 30) });
+    // (D65) the «no» busies only up to the day's closing (00:00), not the 00:30 tail the day after
+    expect(await x.row()).toMatchObject({ occupiedFrom: slot(x.d, 23), occupiedTo: slot(x.d + 1, 0) });
     const alt = await x.alt();
     expect(alt).toHaveLength(1);
     expect(+alt[0]!.startAt).toBe(+slot(x.d + 1, 0, 30));
   });
 
   it("an interval already over is free_past, nothing written", async () => {
-    const x = await scene(1, false, [23, 0]);
+    const x = await scene(1, false, [23, 0], true);
     vi.useFakeTimers({ toFake: ["Date"], now: slot(x.d, 21) });
     try {
       const { out } = await x.call({ busy_from_time: "23:00", busy_to_time: "00:30", free_from_time: "19:00", free_to_time: "20:30" });

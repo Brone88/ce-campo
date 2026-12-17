@@ -189,7 +189,7 @@ describe("API: richieste di spostamento", () => {
       expect(r).toMatchObject({ status: "requested", requestId: expect.any(String) });
       expect((await api.player.booking(x.b.id)).booking.moveRequest).toMatchObject({ id: r.requestId, toPriceCents: 8000, note: "ok?" });
       expect((await g.gestore.booking(x.b.id)).booking.moveRequest).toMatchObject({ id: r.requestId });
-      await expect(api.player.requestMove(x.b.id, { startAt: slot(128, 23).toISOString() })).rejects.toMatchObject({ status: 409, body: { error: "request_pending" } });
+      await expect(api.player.requestMove(x.b.id, { startAt: slot(128, 22, 30).toISOString() })).rejects.toMatchObject({ status: 409, body: { error: "request_pending" } });
       await expect(api.moveRequests.answer(r.requestId!, { answer: "accept" })).rejects.toBeInstanceOf(ApiError);
       expect(await api.moveRequests.cancel(r.requestId!)).toEqual({ status: "cancelled" });
       const r2 = await api.player.requestMove(x.b.id, { startAt: to.toISOString() });
@@ -246,7 +246,7 @@ describe("API: richieste di spostamento del gestore (S7)", () => {
     await bookingOfSearch((await search(p2.id, late)).id);
     const busy = await post(x, x.s.gestoreId, body(late, { fieldId: x.f2.id }));
     expect([busy.status, busy.body.error]).toEqual([409, "slot_not_free"]);
-    expect((await post(x, x.s.gestoreId, body(slot(211, 23)))).status).toBe(200);
+    expect((await post(x, x.s.gestoreId, body(slot(211, 22, 30)))).status).toBe(200);
     const pending = await post(x, x.s.gestoreId, body(slot(211, 21)));
     expect([pending.status, pending.body.error]).toEqual([409, "request_pending"]);
   });
@@ -318,7 +318,7 @@ describe("API: richieste di spostamento del gestore (S7)", () => {
     const view = (await as(x.p.id).get(`/api/bookings/${x.b.id}`)).body.booking;
     expect(view).toMatchObject({ startAt: x.start.toISOString(), fieldName: x.f.name, moveRequest: null });
 
-    const b = (await post(x, x.s.gestoreId, body(slot(214, 23)))).body.requestId as string;
+    const b = (await post(x, x.s.gestoreId, body(slot(214, 22, 30)))).body.requestId as string;
     expect((await as(x.p.id).post(`/api/move-requests/${b}/cancel`).send({})).status).toBe(403);
     expect((await as(x.s.gestoreId).post(`/api/move-requests/${b}/cancel`).send({})).body).toEqual({ status: "cancelled" });
     expect((await as(x.s.gestoreId).post(`/api/move-requests/${b}/cancel`).send({})).body).toEqual({ status: "duplicate" });
@@ -351,7 +351,7 @@ describe("API: richieste di spostamento del gestore (S7)", () => {
       const r = await g.gestore.requestMove(x.b.id, { startAt: to.toISOString(), fieldId: x.f2.id, note: "ok?", oldSlot: { outcome: "open" } }, "gmv-k1");
       expect(r).toMatchObject({ status: "requested", requestId: expect.any(String) });
       expect((await api.player.booking(x.b.id)).booking.moveRequest).toMatchObject({ id: r.requestId, requestedBy: "gestore", toFieldName: x.f2.name, toPriceCents: 9500, note: "ok?" });
-      await expect(g.gestore.requestMove(x.b.id, { startAt: slot(216, 23).toISOString(), oldSlot: { outcome: "open" } })).rejects.toMatchObject({ status: 409, body: { error: "request_pending" } });
+      await expect(g.gestore.requestMove(x.b.id, { startAt: slot(216, 22, 30).toISOString(), oldSlot: { outcome: "open" } })).rejects.toMatchObject({ status: 409, body: { error: "request_pending" } });
       await expect(g.moveRequests.answer(r.requestId!, { answer: "accept" })).rejects.toBeInstanceOf(ApiError);
       expect(await g.moveRequests.cancel(r.requestId!)).toEqual({ status: "cancelled" });
       const r2 = await g.gestore.requestMove(x.b.id, { startAt: to.toISOString(), fieldId: x.f2.id, oldSlot: { outcome: "open" } });

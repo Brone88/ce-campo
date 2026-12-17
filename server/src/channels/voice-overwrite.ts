@@ -172,6 +172,8 @@ export const VOICE_MOVE = {
   sent: `Ho inviato la richiesta al giocatore. La prenotazione non cambia finché non risponde: appena lo fa, ${agent()} ti avvisa.`,
   inPast: "Quell'orario è già passato. A che giorno e a che ora la spostiamo?",
   notHalfHour: "Le partite iniziano all'ora esatta o alla mezza. A che ora la spostiamo?",
+  /** L'inizio cade fuori dagli orari di apertura; `from`/`to` = «14» o «14:30», la chiusura a mezzanotte è «24». */
+  outsideHours: (from: string, to: string) => `Quell'orario è fuori dagli orari di apertura della struttura: le partite devono iniziare tra le ${from} e le ${to}. A che ora la spostiamo?`,
   sameSlot: "È lo stesso orario di adesso. A che giorno e a che ora la spostiamo?",
   /** Il nuovo orario non è libero su quel campo. */
   slotTaken: "In quell'orario il campo non è libero. Vuoi provare un altro orario?",

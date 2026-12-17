@@ -23,8 +23,10 @@ const rowsOf = (fieldId: string) => db.select().from(schema.slotStates).where(eq
 const openAllDay = (structureId: string) => db.update(schema.structures).set({ openingTime: "00:00", closingTime: "00:00" }).where(eq(schema.structures.id, structureId));
 
 /** Struttura con i campi A e B (5 contro 5) e un giocatore in attesa delle 17:00 del giorno `day`. */
-async function fixture(day: number, hour = 17) {
+async function fixture(day: number, hour = 17, allDay = false) {
   const s = await w.structure();
+  // (D65) a search starting at 23:00 needs the start inside the opening window: 14:00-23:00 would be outside
+  if (allDay) await openAllDay(s.id);
   const a = await w.field(s.id);
   const b = await w.field(s.id);
   const p = await w.player({ order: [a.id], radiusKm: 48 });
@@ -191,8 +193,7 @@ describe("«no» con un altro intervallo libero (portale)", () => {
   });
 
   it("a check crossing midnight: «00:30 - 02:00» is the day after", async () => {
-    const x = await fixture(1009, 23);
-    await openAllDay(x.s.id);
+    const x = await fixture(1009, 23, true);
     const r = await post(x, body(x, { fromTime: "00:30", toTime: "02:00", fieldIds: [x.b.id] }));
     expect(r.status).toBe(200);
     expect(r.body.alternative).toMatchObject({ opened: true, offered: 1 });
@@ -200,7 +201,7 @@ describe("«no» con un altro intervallo libero (portale)", () => {
   });
 
   it("an interval already over -> 422 free_past", async () => {
-    const x = await fixture(1011, 23);
+    const x = await fixture(1011, 23, true);
     vi.useFakeTimers({ toFake: ["Date"], now: slot(1011, 21) });
     try {
       const r = await post(x, body(x, { fromTime: "19:00", toTime: "20:30", fieldIds: [x.b.id] }));

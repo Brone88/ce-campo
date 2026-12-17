@@ -17,6 +17,9 @@ describe("catalog filters (pure)", () => {
     priceCents: 8000,
     lat: 45,
     lng: 9,
+    openingTime: "14:00",
+    closingTime: "23:00",
+    timezone: "Europe/Rome",
     ...over,
   });
   const ids = (l: ReturnType<typeof buildStructureList>) => l.map((s) => s.structureId);

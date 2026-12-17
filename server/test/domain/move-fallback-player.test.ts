@@ -44,10 +44,12 @@ describe.skipIf(!hasDb)("chiamata al giocatore per lo spostamento del gestore (T
     outbox({ kind: "move.fallback_call", userId }).then((rows) => rows.filter((r) => (r.payload as { requestId?: string }).requestId === requestId));
 
   /** Prenotazione del giocatore (campo 1, 20:00 del giorno `day`) con la richiesta del gestore (campo 2 a € 95 se `field2`, 22:00 o `toHour`). */
-  async function pendingMove(opts: { day: number; field2?: boolean; toHour?: number; onDecline?: "keep" | "cancel" }) {
+  async function pendingMove(opts: { day: number; field2?: boolean; toHour?: number; allDay?: boolean; onDecline?: "keep" | "cancel" }) {
     const w = world();
     const s = await w.structure();
     await db.update(schema.structures).set({ contactPhoneE164: "+390212345678" }).where(eq(schema.structures.id, s.id));
+    // (D65) an early proposed start (toHour 8) is outside 14:00-23:00: open all day
+    if (opts.allDay) await db.update(schema.structures).set({ openingTime: "00:00", closingTime: "00:00" }).where(eq(schema.structures.id, s.id));
     const f = await w.field(s.id);
     const f2 = await w.field(s.id, { priceCents: 9500, name: `Arena-${w.tag}` });
     const start = slot(opts.day, 20);
@@ -131,7 +133,7 @@ describe.skipIf(!hasDb)("chiamata al giocatore per lo spostamento del gestore (T
     expect(await runChangeRequestFallback(y.requestId, noon)).toEqual({ status: "enqueued", notBefore: noon, recipientRole: "player" });
 
     // scadenza alle 08:00 (orario proposto anticipato): la prima apertura utile e' dopo -> nessuna chiamata, nulla reclamato
-    const z = await pendingMove({ day: 174, toHour: 8 });
+    const z = await pendingMove({ day: 174, toHour: 8, allDay: true });
     const slz = utcToLocal(z.b.startAt);
     expect(z.row.expiresAt.getTime()).toBe(z.to.getTime());
     expect(await runChangeRequestFallback(z.requestId, localToUtc(slz.year, slz.month, slz.day - 1, 22, 0))).toEqual({ status: "skipped", reason: "too_late" });

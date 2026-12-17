@@ -23,6 +23,7 @@ import { evaluateOptionTx } from "./availability";
 import { resolvePreferredChannel } from "./channels";
 import { SLOT_MS, domainConfig } from "./config";
 import { isHalfHour } from "./time";
+import { gridTimesOf, startInWindow } from "./grid";
 import { markBusy, MOVE_HOLD_SOURCE, releaseInTx } from "./external";
 import { enqueueNotification } from "./ports";
 import { scheduler } from "./scheduler";
@@ -440,6 +441,7 @@ export type RequestMoveResult =
         | "booking_not_active"
         | "start_in_past"
         | "start_not_aligned"
+        | "outside_hours"
         | "invalid_start"
         | "same_slot"
         | "invalid_field"
@@ -484,6 +486,8 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
     db.select({ structureId: fields.structureId, status: fields.status, footballType: fields.footballType, price90Cents: fields.price90Cents }).from(fields).where(eq(fields.id, toFieldId)),
   ]);
   if (!toField || toField.structureId !== b.structureId || toField.status !== "active" || toField.footballType !== fromField?.footballType) return { status: "invalid_field" };
+  // il nuovo inizio cade negli orari di apertura della struttura (la fine puo' sforare)
+  if (!startInWindow(toStart, await gridTimesOf(db, toFieldId))) return { status: "outside_hours" };
   const requesterId = input.actor.userId;
   const requestedBy = byGestore ? ("gestore" as const) : ("player" as const);
 

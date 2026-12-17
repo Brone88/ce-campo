@@ -31,6 +31,7 @@ const FAILURE: Record<string, number> = {
   expired: 409,
   start_in_past: 422,
   start_not_aligned: 422,
+  outside_hours: 422,
   invalid_start: 422,
   same_slot: 422,
   invalid_field: 422,

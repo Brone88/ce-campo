@@ -39,6 +39,7 @@ import {
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { freeIsFull } from "../domain/checkAlternative";
 import { db, schema } from "../db/client";
+import { closingLabel } from "../domain/grid";
 import { otherDetailsMissing } from "../domain/conflict";
 import { retrySearchForBooking } from "../domain/retry-search";
 import { conflictConfirmText, otherReasonContext } from "../channels/templates";
@@ -261,6 +262,11 @@ export async function proposeSearch(
     }
     if (p.error === "football_type_required") t.widgets.push({ type: "info", text: t.c.text.needFormat });
     if (p.error === "start_not_aligned") return { status: "error", error: p.error, hint: "le partite iniziano solo all'ora esatta o alla mezz'ora (es. 18:00 o 18:30): chiedi al giocatore quale dei due orari vicini preferisce" };
+    if (p.error === "outside_hours") {
+      const st = draft.structureId ? (await loadCatalog()).find((f) => f.structureId === draft.structureId) : undefined;
+      const hours = st ? ` (dalle ${st.openingTime} alle ${closingLabel(st.closingTime)})` : "";
+      return { status: "error", error: p.error, hint: `l'orario richiesto e' fuori dagli orari di apertura della struttura${hours}: l'inizio della partita deve cadere dentro l'apertura; chiedi al giocatore un orario di inizio dentro quella fascia` };
+    }
     return { status: "error", error: p.error };
   }
   if (!p.verification.ok) {

@@ -139,8 +139,9 @@ describe("API: segna aperto, copertura aggiunta in fase 4", () => {
 
   it("il giocatore non vede mai l'esito del vecchio orario di uno spostamento proposto dal gestore (lista e dettaglio)", async () => {
     setDomainConfig({ moveRequests: true });
+    // (D65) the new start must be inside the opening window (14:00-23:00): +90 min, not +180
     const x = await booked(309);
-    const r = await as(x.g).post(`/api/gestore/bookings/${x.b.id}/move-requests`).send({ startAt: plus(x.start, 180).toISOString(), oldSlot: { outcome: "closed", note: "Torneo interno" } });
+    const r = await as(x.g).post(`/api/gestore/bookings/${x.b.id}/move-requests`).send({ startAt: plus(x.start, 90).toISOString(), oldSlot: { outcome: "closed", note: "Torneo interno" } });
     expect(r.status).toBe(200);
     const list = JSON.stringify((await as(x.p.id).get("/api/bookings")).body);
     const detail = JSON.stringify((await as(x.p.id).get(`/api/bookings/${x.b.id}`)).body);

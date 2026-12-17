@@ -7,6 +7,8 @@ import { arbitrateCoveredTx, arbitrateSlot, NOTICE_SKIPPED } from "./arbitration
 import { cancelCoveredChecks } from "./slot-state";
 import { minusFree, offerAlternativeInTx, validFreeSlot, type AlternativeResult } from "./checkAlternative";
 import { domainConfig } from "./config";
+import { dayBounds, gridTimesOf } from "./grid";
+import { localEndToUtc, localToUtc, utcToLocal } from "./time";
 import { markBusy } from "./external";
 import { bookedOn, bookingsToken, minusBookings, overwriteGate, type PreviewBooking } from "./overwrite";
 import { finishCheckOp } from "./metering";
@@ -162,10 +164,33 @@ export async function settleYesPool(checkId: string): Promise<void> {
 /** The interval a «no» busies: the one the gestore gave counts only when the question is effectively about one field (a single live candidate). */
 const intervalOf = (check: CheckRow, live: LiveCandidate[], from: Date, to: Date): [Date, Date] => (live.length === 1 ? [from, to] : [check.startAt, check.endAt]);
 
+/**
+ * L'intervallo che una «no» occupa davvero (Trello #146, D65): solo la parte visibile di quel giorno, cioe' [apertura, chiusura] del giorno
+ * locale dell'inizio della verifica, mai il giorno dopo. Se il ritaglio non lascia nulla (verifica vecchia tutta fuori orario) si ritaglia solo
+ * alla mezzanotte di quel giorno.
+ */
+async function noInterval(tx: Tx, check: CheckRow, live: LiveCandidate[], from: Date, to: Date): Promise<[Date, Date]> {
+  const [rawFrom, rawTo] = intervalOf(check, live, from, to);
+  const fieldId = live[0]?.fieldId ?? check.fieldId;
+  if (!fieldId) return [rawFrom, rawTo];
+  const times = await gridTimesOf(tx, fieldId);
+  const day = utcToLocal(check.startAt, times.timezone);
+  const clipTo = (w: { open: Date; close: Date }) => ({ from: new Date(Math.max(+rawFrom, +w.open)), to: new Date(Math.min(+rawTo, +w.close)) });
+  const win = dayBounds(day, times);
+  let clip = win ? clipTo(win) : null;
+  // the clip must keep some of the checked slot: an old check wholly outside the hours (12:00-13:30, opening 14:00) falls back to midnight
+  const keepsSlot = (c: { from: Date; to: Date }) => c.from < c.to && c.from < check.endAt && check.startAt < c.to;
+  if (!clip || !keepsSlot(clip)) {
+    clip = clipTo({ open: localToUtc(day.year, day.month, day.day, 0, 0, times.timezone), close: localEndToUtc(day, "00:00", times.timezone) });
+    if (clip.from >= clip.to) return [rawFrom, rawTo];
+  }
+  return [clip.from, clip.to];
+}
+
 /** The bookings a «no» over `[from, to)` would cancel, on the live candidates of the check (the interval counts only for a single live candidate). */
 async function noDoomed(tx: Tx, check: CheckRow, from: Date, to: Date): Promise<{ live: LiveCandidate[]; doomed: PreviewBooking[]; applyFrom: Date; applyTo: Date }> {
   const live = await liveCandidates(tx, check);
-  const [applyFrom, applyTo] = intervalOf(check, live, from, to);
+  const [applyFrom, applyTo] = await noInterval(tx, check, live, from, to);
   const doomed = live.length > 0 ? await bookedOn(tx, live.map((l) => l.fieldId), [{ from: applyFrom, to: applyTo }]) : [];
   return { live, doomed, applyFrom, applyTo };
 }
@@ -307,7 +332,7 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
       const reason = legacy ? "other" : input.reason;
       const typed = reason === "closure" || reason === "other" ? input.note?.trim() || undefined : undefined;
       const busyNote = legacy ? typed ?? "Manutenzione" : typed;
-      const [applyFrom, applyTo] = intervalOf(check, live, from, to);
+      const [applyFrom, applyTo] = await noInterval(tx, check, live, from, to);
       // «sì, ma lascia le prenotazioni»: ogni campo occupa l'intervallo meno le proprie prenotazioni; il pezzo che contiene lo slot controllato e' quello della verifica
       const piecesOf = (fieldId: string) => {
         const base = skipped.length > 0 ? minusBookings([{ from: applyFrom, to: applyTo }], skipped.filter((b) => b.fieldId === fieldId)) : [{ from: applyFrom, to: applyTo }];

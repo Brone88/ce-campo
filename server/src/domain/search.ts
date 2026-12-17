@@ -8,6 +8,7 @@ import { closeCheckOps } from "./arbitration";
 import { buildStructureList, loadCatalog, structureOrder, type CatalogField, type Criteria, type ListedStructure } from "./catalog";
 import { SLOT_MS } from "./config";
 import { isHalfHour } from "./time";
+import { startInWindow } from "./grid";
 import { groupPhotoUrls, optionPhotoUrls } from "./field-photo";
 import { ProfileError, resolveStructurePrefs } from "./profiles";
 import { finishSearchOp } from "./metering";
@@ -57,7 +58,7 @@ export interface SearchPlan {
   structureId: string | null;
 }
 
-export type PlanError = { error: "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" };
+export type PlanError = { error: "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" | "outside_hours" };
 
 /** Il catalogo ristretto a una struttura (ricerca singola); senza `structureId` resta intero. */
 function scopedCatalog(catalog: CatalogField[], structureId: string | null | undefined): CatalogField[] {
@@ -119,9 +120,13 @@ export async function buildPlan(
   // the format is part of every search: the structures offer it, the manager is asked about it
   if (criteria.footballType == null) return { error: "football_type_required" };
   const catalog = await loadCatalog();
-  const list = single
-    ? buildStructureList(scopedCatalog(catalog, single), [], [], { footballType: criteria.footballType, radiusKm: criteria.radiusKm })
+  // l'inizio deve cadere negli orari di apertura (la fine puo' sforare): una struttura sola = errore, piu' strutture = fuori dalla ricerca
+  const scoped = scopedCatalog(catalog, single);
+  if (single && scoped[0] && !startInWindow(startAt, scoped[0])) return { error: "outside_hours" };
+  const listed = single
+    ? buildStructureList(scoped, [], [], { footballType: criteria.footballType, radiusKm: criteria.radiusKm })
     : buildStructureList(catalog, orderedStructureIds, excludedStructureIds, criteria);
+  const list = listed.filter((st) => startInWindow(startAt, st.fields[0]!));
   return {
     startAt,
     endAt: new Date(startAt.getTime() + SLOT_MS),
@@ -219,7 +224,10 @@ export async function previewSearch(
       : await groupPhotoUrls(everyone.map((st) => ({ structureId: st.structureId, footballType })));
   const photoOf = (id: string) => (footballType == null ? null : (photos.get(`${id}:${footballType}`) ?? null));
   const avail = await slotAvailability(everyone, plan.startAt, plan.endAt);
-  const availOf = (id: string): PreviewAvailability => avail.get(id) ?? { availability: null, closedReason: null, unavailableReason: null };
+  // fuori orario di apertura: «Chiuso», senza motivo, fuori dalla ricerca
+  const outOfHours = new Set(everyone.filter((st) => !startInWindow(plan.startAt, st.fields[0]!)).map((st) => st.structureId));
+  const availOf = (id: string): PreviewAvailability =>
+    outOfHours.has(id) ? { availability: "closed", closedReason: null, unavailableReason: null } : avail.get(id) ?? { availability: null, closedReason: null, unavailableReason: null };
   const list = plan.list.map((st) => ({ ...st, photoUrl: photoOf(st.structureId), ...availOf(st.structureId) }));
   const candidates = everyone.map(({ rank: _rank, fields: _fields, ...st }) => ({ ...st, photoUrl: photoOf(st.structureId), included: !excluded.has(st.structureId), ...availOf(st.structureId) }));
   return { ...plan, list, candidates, fullOrder: structureOrder(catalog, plan.orderedStructureIds), verification: { ok: m.length === 0, missing: m } };
@@ -474,7 +482,7 @@ export type CreateSearchResult =
   | { ok: true; search: SearchView }
   | { ok: false; error: "active_search_exists"; searchId: string }
   | { ok: false; error: "verification_required"; missing: VerificationMissing }
-  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" };
+  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" | "outside_hours" };
 
 export interface CreateSearchOptions {
   channel?: OperationChannel;

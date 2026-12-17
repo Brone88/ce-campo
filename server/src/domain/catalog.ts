@@ -14,6 +14,10 @@ export interface CatalogField {
   priceCents: number;
   lat: number | null;
   lng: number | null;
+  /** Orari di gioco e fuso della struttura (HH:MM locali): l'inizio di una ricerca deve cadere dentro. */
+  openingTime: string;
+  closingTime: string;
+  timezone: string;
 }
 
 export interface Criteria {
@@ -63,6 +67,9 @@ export async function loadCatalog(): Promise<CatalogField[]> {
       priceCents: fields.price90Cents,
       lat: structures.lat,
       lng: structures.lng,
+      openingTime: structures.openingTime,
+      closingTime: structures.closingTime,
+      timezone: structures.timezone,
     })
     .from(fields)
     .innerJoin(structures, eq(structures.id, fields.structureId))

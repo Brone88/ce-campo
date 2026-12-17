@@ -150,6 +150,11 @@ describe.skipIf(!hasDb)("S6a: L'agente e lo spostamento della partita", () => {
     await handleTurn({ userId: x.p.id, role: "player", channel: "pwa", externalKey: x.p.id, input: { text: "sposta" } });
     expect(String(res.at(-1))).toContain("start_not_aligned");
     expect(await requestOf(x.b.id)).toBeUndefined();
+    // l'inizio cade negli orari di apertura (14:00-23:00) (#146)
+    call({ booking: x.b.code, date: ymd(to), time: "23:30" });
+    await handleTurn({ userId: x.p.id, role: "player", channel: "pwa", externalKey: x.p.id, input: { text: "sposta" } });
+    expect(String(res.at(-1))).toContain("outside_hours");
+    expect(await requestOf(x.b.id)).toBeUndefined();
     // proposta fatta, poi qualcuno occupa l'orario: «Quell'orario non è libero.»
     call({ booking: x.b.code, date: ymd(to), time: "22:00" });
     const r = await handleTurn({ userId: x.p.id, role: "player", channel: "pwa", externalKey: x.p.id, input: { text: "sposta alle 22" } });

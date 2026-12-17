@@ -127,6 +127,36 @@ describe.skipIf(!hasDb)("check.updated and the safe answers (Trello #104 phase 1
     expect(updatesOf(check.id)).toHaveLength(1);
   });
 
+  it("a no busies only the visible part of the day (#146): never past the closing time, never into the next day", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const p = await w.player({ order: [f.id] });
+    const start = slot(302, 22, 30); // 14:00-23:00: the game ends after the closing time
+    await search(p.id, start);
+    const check = (await checkFor(f.id, start))!;
+    expect((await answerCheck({ checkId: check.id, answer: "no", busyFrom: start, busyTo: slot(303, 2), actor: gest(s) })).status).toBe("applied");
+    const evs = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id));
+    expect(evs.map((e) => [e.startAt, e.endAt])).toEqual([[start, slot(302, 23)]]);
+    const [row] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, check.id));
+    expect([row!.occupiedFrom, row!.occupiedTo]).toEqual([start, slot(302, 23)]);
+  });
+
+
+  it("an old check wholly before the opening is still busied (D65): the clip that misses the checked slot falls back to midnight", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const p = await w.player({ order: [f.id] });
+    await search(p.id, slot(304, 15));
+    const check = (await checkFor(f.id, slot(304, 15)))!;
+    await moveCheckSlot(check.id, slot(304, 12), slot(304, 13, 30)); // before the 14:00 opening, like a check created under older hours
+    expect((await answerCheck({ checkId: check.id, answer: "no", busyFrom: slot(304, 12), busyTo: slot(304, 18), actor: gest(s) })).status).toBe("applied");
+    const evs = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id));
+    expect(evs.map((e) => [e.startAt, e.endAt])).toEqual([[slot(304, 12), slot(304, 18)]]);
+  });
+
+
   it("a yes with the field still to choose: one event now, one more when the field is chosen, none for a repeated yes", async () => {
     const w = world();
     const { s, a, b } = await twoFields(w);

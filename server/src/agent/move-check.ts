@@ -4,12 +4,15 @@
  */
 import { pendingRequestRow } from "../domain";
 import { isHalfHour, localToUtc, parseHHMM, parseYMD } from "../domain/time";
+import { gridTimesOf, startInWindow, type GridTimes } from "../domain/grid";
+import { db } from "../db/client";
 import { moveTargetsOf } from "./queries";
 
 type MoveInfo = NonNullable<Awaited<ReturnType<typeof moveTargetsOf>>>;
 export type MoveCheck =
   | { status: "ok"; start: Date; toFieldId: string; info: MoveInfo; target: MoveInfo["targets"][number] }
   | { status: "booking_not_active" | "invalid_date_time" | "start_in_past" | "start_not_aligned" | "not_found" | "no_player" | "same_slot" | "request_pending" }
+  | { status: "outside_hours"; times: GridTimes }
   | { status: "invalid_field"; info: MoveInfo };
 
 /** `booking`: la prenotazione scelta; `date`/`time`: il nuovo orario (YYYY-MM-DD, HH:MM); `fieldId`: il campo di arrivo, se cambia. */
@@ -26,6 +29,9 @@ export async function checkMoveRequest(booking: { id: string; status: string; st
   const info = await moveTargetsOf(booking.id);
   if (!info) return { status: "not_found" };
   if (!info.userId) return { status: "no_player" };
+  // l'inizio deve cadere negli orari di apertura della struttura (la fine puo' sforare)
+  const times = await gridTimesOf(db, info.fieldId);
+  if (!startInWindow(start, times)) return { status: "outside_hours", times };
   const toFieldId = a.fieldId ?? info.fieldId;
   const target = info.targets.find((f) => f.id === toFieldId);
   if (!target) return { status: "invalid_field", info };

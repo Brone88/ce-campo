@@ -129,7 +129,7 @@ describe.skipIf(!hasDb)("richieste di spostamento del giocatore (Trello #79/#80 
     // lo stesso tentativo ripetuto (stessa chiave, stesso orario): gia' fatto
     expect(await ask(x, to, { idempotencyKey: key })).toEqual({ status: "duplicate" });
     expect(await ask(x, to, { idempotencyKey: `m-${randomUUID()}` })).toEqual({ status: "duplicate" });
-    expect(await ask(x, slot(10, 23))).toEqual({ status: "request_pending" });
+    expect(await ask(x, slot(10, 22, 30))).toEqual({ status: "request_pending" });
     expect(await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.bookingId, x.b.id))).toHaveLength(1);
   });
 
@@ -168,6 +168,10 @@ describe.skipIf(!hasDb)("richieste di spostamento del giocatore (Trello #79/#80 
     // il nuovo inizio e' alle :00 o alle :30 (Trello #123)
     expect(await ask(x, slot(13, 22, 15))).toEqual({ status: "start_not_aligned" });
     expect(await ask(x, slot(13, 22, 45))).toEqual({ status: "start_not_aligned" });
+    // il nuovo inizio cade negli orari di apertura (14:00-23:00); la fine puo' sforare (#146)
+    expect(await ask(x, slot(13, 13, 30))).toEqual({ status: "outside_hours" });
+    expect(await ask(x, slot(13, 23))).toEqual({ status: "outside_hours" });
+    expect(await ask(x, slot(13, 0))).toEqual({ status: "outside_hours" });
     expect(await ask(x, x.start)).toEqual({ status: "same_slot" });
     expect(await ask(x, slot(13, 22), { note: "x".repeat(301) })).toEqual({ status: "note_too_long" });
     expect(await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.bookingId, x.b.id))).toHaveLength(0);
@@ -647,7 +651,7 @@ describe.skipIf(!hasDb)("richieste di spostamento del giocatore (Trello #79/#80 
     expect(await ask(x, to)).toEqual({ status: "slot_not_free" });
     expect(await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.bookingId, x.b.id))).toHaveLength(0);
     // la stessa A puo' chiedere uno slot dove B non ha nulla
-    expect((await ask(x, slot(46, 23, 30))).status).toBe("requested");
+    expect((await ask(x, slot(46, 17))).status).toBe("requested");
   });
 
   it("il blocco non tocca le righe di slot: uno slot VERIFIED_FREE resta tale durante l'attesa e dopo il rifiuto", async () => {

@@ -1,7 +1,7 @@
 /** Trello #117 fase 1: griglia ancorata. Parte pura (segment, anchoredGridForDay) e caricamento dal DB (loadAnchors, fieldGrid). */
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { anchoredGridForDay, dayBounds, fieldGrid, loadAnchors, onGrid, segment, type Anchor, type DaySlot, type GridTimes } from "../../src/domain/grid";
+import { anchoredGridForDay, dayBounds, fieldGrid, loadAnchors, onGrid, segment, startInWindow, type Anchor, type DaySlot, type GridTimes } from "../../src/domain/grid";
 import { localToUtc } from "../../src/domain/time";
 import { isWholeDay, mergeRanges } from "../../src/domain/closure";
 import { answerMoveRequest, cancelBookingByPlayer, requestMove, setDomainConfig } from "../../src/domain";
@@ -72,6 +72,18 @@ describe("segment", () => {
     // apertura e chiusura 00:00 = giornata di 24 ore
     const full = dayBounds(DAY, { ...T, openingTime: "00:00", closingTime: "00:00" })!;
     expect(+full.close - +full.open).toBe(24 * 3600_000);
+  });
+  it("startInWindow: apertura <= inizio < chiusura sul giorno locale dell'inizio; la fine puo' sforare", () => {
+    expect(startInWindow(at(14), T)).toBe(true);
+    expect(startInWindow(at(13, 30), T)).toBe(false);
+    expect(startInWindow(at(22, 30), T)).toBe(true); // finisce alle 24:00, oltre la chiusura: va bene
+    expect(startInWindow(at(23), T)).toBe(false); // inizio == chiusura
+    expect(startInWindow(at(0, 30, { ...DAY, day: 11 }), T)).toBe(false);
+    const mid: GridTimes = { ...T, closingTime: "00:00" };
+    expect(startInWindow(at(23), mid)).toBe(true);
+    expect(startInWindow(at(23, 30), mid)).toBe(true);
+    expect(startInWindow(at(0, 0, { ...DAY, day: 11 }), mid)).toBe(false); // mezzanotte = inizio del giorno dopo, apertura 14:00
+    expect(startInWindow(at(15), { ...T, closingTime: "01:00" })).toBe(false); // nessuna finestra
   });
   it("giorni del cambio d'ora: finestra 00:00-06:00 a cavallo del cambio, slot di 90 minuti reali", () => {
     const W: GridTimes = { openingTime: "00:00", closingTime: "06:00", timezone: TZ };
