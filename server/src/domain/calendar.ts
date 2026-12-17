@@ -324,57 +324,71 @@ export function currentMonday(now: Date, tz: string): string {
  * e ogni inizio a :00/:30 da apertura a chiusura-90', non passato, lo stato della finestra [inizio, inizio+90') sui soli campi attivi del formato:
  *  - `available`: almeno un campo ha le tre mezz'ore dichiarate libere (VERIFIED_FREE o DELEGATED_FREE, senza prenotazioni, occupazioni o chiusure);
  *  - `unavailable`: tutto il resto. Occupato e sconosciuto non si distinguono (privacy: l'attivita' degli altri giocatori e del gestore non si rivela).
- * `weekMonday` deve essere un lunedi' (lo controlla la route). Se c'e', si restituisce esattamente quella settimana. Senza, si parte dalla
- * settimana corrente e si salta avanti fino a 3 settimane: la prima con almeno un inizio `available`; se nessuna, la corrente.
+ * Quale settimana: `week` (un lunedi', lo controlla la route) la dice esattamente; `firstAvailable` chiede la settimana del primo inizio
+ * `available` entro 4 settimane dalla corrente (se nessuno, la corrente), calcolata con una sola lettura dell'intervallo; senza nessuno dei due, la corrente.
  * Nessun nome, codice o motivo di campo. `null` = struttura inesistente o non attiva.
  */
-export async function playerCalendar(structureId: string, footballType: number, weekMonday: string | undefined, now: Date = new Date()): Promise<PlayerCalendar | null> {
-  const [st] = await db.select().from(structures).where(eq(structures.id, structureId));
-  if (!st || st.status !== "active") return null;
-  if (!st.playerCalendarVisible) return { visible: false };
-  const tz = st.timezone || domainConfig.timezone;
-  const times = { openingTime: st.openingTime, closingTime: st.closingTime, timezone: tz };
+export async function playerCalendar(
+  structureId: string,
+  footballType: number,
+  opts: { week?: string; firstAvailable?: boolean } = {},
+  now: Date = new Date(),
+): Promise<PlayerCalendar | null> {
+  const ctx = await playerContext(structureId, footballType);
+  if (!ctx) return null;
+  if (!ctx.visible) return { visible: false };
+  const { st, tz, times, fieldIds } = ctx;
   const base = { visible: true as const, timezone: tz, openingTime: st.openingTime, closingTime: st.closingTime };
-  const fs = await db.select({ id: fields.id }).from(fields).where(and(eq(fields.structureId, structureId), eq(fields.status, "active"), eq(fields.footballType, footballType as 5)));
-  const fieldIds = fs.map((f) => f.id);
 
-  if (weekMonday) return { ...base, week: weekMonday, starts: await playerWeekStarts(structureId, fieldIds, weekMonday, times, tz, now) };
-  const first = currentMonday(now, tz);
-  let monday = first;
-  for (let i = 0; i < PLAYER_WEEKS_LOOKAHEAD; i++) {
-    const starts = await playerWeekStarts(structureId, fieldIds, monday, times, tz, now);
-    if (starts.some((s) => s.state === "available")) return { ...base, week: monday, starts };
-    const m = parseYMD(monday);
-    monday = ymd(addDays(m, 7));
-  }
-  return { ...base, week: first, starts: await playerWeekStarts(structureId, fieldIds, first, times, tz, now) };
+  if (opts.week) return { ...base, week: opts.week, starts: await playerStarts(structureId, fieldIds, opts.week, 7, times, now) };
+  const current = currentMonday(now, tz);
+  if (!opts.firstAvailable) return { ...base, week: current, starts: await playerStarts(structureId, fieldIds, current, 7, times, now) };
+
+  // una sola lettura di tutte le settimane: si sceglie la prima con un inizio disponibile e se ne tagliano gli inizi
+  const all = await playerStarts(structureId, fieldIds, current, 7 * PLAYER_WEEKS_LOOKAHEAD, times, now);
+  const hit = all.find((s) => s.state === "available");
+  const week = hit ? currentMonday(new Date(hit.startAt), tz) : current;
+  const monday = parseYMD(week);
+  const next = addDays(monday, 7);
+  const from = localToUtc(monday.year, monday.month, monday.day, 0, 0, tz).getTime();
+  const to = localToUtc(next.year, next.month, next.day, 0, 0, tz).getTime();
+  return { ...base, week, starts: all.filter((s) => { const t = Date.parse(s.startAt); return t >= from && t < to; }) };
 }
 
-/** Gli inizi lun-dom della settimana `week` (lunedi' YYYY-MM-DD) con il loro stato per il giocatore, sui campi dati. */
-async function playerWeekStarts(
+/** Struttura e campi attivi del formato, per il calendario del giocatore. `null` = struttura inesistente o non attiva. */
+async function playerContext(structureId: string, footballType: number) {
+  const [st] = await db.select().from(structures).where(eq(structures.id, structureId));
+  if (!st || st.status !== "active") return null;
+  const tz = st.timezone || domainConfig.timezone;
+  const fs = await db.select({ id: fields.id }).from(fields).where(and(eq(fields.structureId, structureId), eq(fields.status, "active"), eq(fields.footballType, footballType as 5)));
+  return { st, tz, visible: st.playerCalendarVisible, times: { openingTime: st.openingTime, closingTime: st.closingTime, timezone: tz }, fieldIds: fs.map((f) => f.id) };
+}
+
+/** Gli inizi di `days` giorni locali a partire da `firstDay` (YYYY-MM-DD) con il loro stato per il giocatore: una lettura del calendario per campo. */
+async function playerStarts(
   structureId: string,
   fieldIds: string[],
-  week: string,
+  firstDay: string,
+  days: number,
   times: { openingTime: string; closingTime: string; timezone: string },
-  tz: string,
   now: Date,
 ): Promise<Array<{ startAt: string; state: PlayerStartState }>> {
   if (fieldIds.length === 0) return [];
-  const monday = parseYMD(week);
-  const weekStart = localToUtc(monday.year, monday.month, monday.day, 0, 0, tz);
-  const next = addDays(monday, 7);
-  const weekEnd = localToUtc(next.year, next.month, next.day, 0, 0, tz);
+  const tz = times.timezone;
+  const d0 = parseYMD(firstDay);
+  const dN = addDays(d0, days);
+  const rangeStart = localToUtc(d0.year, d0.month, d0.day, 0, 0, tz);
+  const rangeEnd = localToUtc(dN.year, dN.month, dN.day, 0, 0, tz);
   const perField = await Promise.all(
     fieldIds.map(async (fieldId) => {
-      const cal = await getCalendar(structureId, fieldId, weekStart, weekEnd, now, "cells");
+      const cal = await getCalendar(structureId, fieldId, rangeStart, rangeEnd, now, "cells");
       return new Map(cal.slots.map((c) => [c.startAt.getTime(), c.state] as const));
     }),
   );
 
   const starts: Array<{ startAt: string; state: PlayerStartState }> = [];
-  for (let i = 0; i < 7; i++) {
-    const day = addDays(monday, i);
-    const b = dayBounds(day, times);
+  for (let i = 0; i < days; i++) {
+    const b = dayBounds(addDays(d0, i), times);
     if (!b) continue;
     for (let t = b.open.getTime(); t + MATCH_CELLS * HALF_HOUR_MS <= b.close.getTime(); t += HALF_HOUR_MS) {
       if (t <= now.getTime()) continue;
@@ -385,18 +399,14 @@ async function playerWeekStarts(
   return starts;
 }
 
-/** Il giocatore puo' prenotare questo inizio (D67)? Stessa regola di `available` di `playerCalendar`, per la sola finestra [startAt, startAt+90'). */
+/**
+ * Il giocatore puo' prenotare questo inizio (D67)? E' `available` nel suo calendario: stessa regola e stessa griglia
+ * (inizi a :00/:30 da apertura a chiusura-90', non passati), calcolate sul solo giorno locale dell'inizio.
+ */
 export async function isPlayerStartAvailable(structureId: string, footballType: number, startAt: Date, now: Date = new Date()): Promise<boolean> {
-  const [st] = await db.select().from(structures).where(eq(structures.id, structureId));
-  if (!st || st.status !== "active") return false;
-  if (startAt.getTime() <= now.getTime()) return false;
-  const fs = await db.select({ id: fields.id }).from(fields).where(and(eq(fields.structureId, structureId), eq(fields.status, "active"), eq(fields.footballType, footballType as 5)));
-  const end = new Date(startAt.getTime() + MATCH_CELLS * HALF_HOUR_MS);
-  for (const f of fs) {
-    const cal = await getCalendar(structureId, f.id, startAt, end, now, "cells");
-    const cells = new Map(cal.slots.map((c) => [c.startAt.getTime(), c.state] as const));
-    const ok = Array.from({ length: MATCH_CELLS }, (_, k) => cells.get(startAt.getTime() + k * HALF_HOUR_MS)).every((c) => c === "VERIFIED_FREE" || c === "DELEGATED_FREE");
-    if (ok) return true;
-  }
-  return false;
+  const ctx = await playerContext(structureId, footballType);
+  if (!ctx) return false;
+  const day = utcToLocal(startAt, ctx.tz);
+  const starts = await playerStarts(structureId, ctx.fieldIds, ymd({ year: day.year, month: day.month, day: day.day }), 1, ctx.times, now);
+  return starts.some((s) => s.state === "available" && Date.parse(s.startAt) === startAt.getTime());
 }

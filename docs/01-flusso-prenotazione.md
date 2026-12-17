@@ -304,7 +304,7 @@ Ogni evento con costo di provider è collegato a un'operazione (`07-reportistica
 - [ ] Transazioni riuscite con notifiche fallite rimangono `BOOKED`; il problema di consegna viene registrato separatamente.
 - [ ] Una sola ricerca attiva per giocatore; una seconda richiesta richiede di interrompere la prima (UC11).
 - [ ] Riepilogo in chat con strutture riordinabili e selezionabili per la sola ricerca; la modalità scelta arriva allo snapshot senza cambiare le preferenze del profilo.
-- [ ] Tab «Calendario» (D58): ricerca con `structureId` → solo quella struttura, anche fuori raggio; slot Disponibile prenotato subito, ogni altro → `not_available` (D67); calendario spento → `calendar_hidden`; occupato, sconosciuto e verifica in corso di altri si leggono tutti «non disponibile»; senza settimana si apre la prima con disponibilità (fino a 4).
+- [ ] Tab «Calendario» (D58): ricerca con `structureId` → solo quella struttura, anche fuori raggio; slot Disponibile prenotato subito, ogni altro → `not_available` (D67); calendario spento → `calendar_hidden`; occupato, sconosciuto e verifica in corso di altri si leggono tutti «non disponibile»; `firstAvailable=true` dà la settimana del primo orario disponibile (fino a 4), con una sola lettura.
 - [ ] Verifica senza risposta oltre `GESTORE_CHECK_FALLBACK_MINUTES` → chiamata solo dentro le fasce consentite; fuori fascia rimandata alla prossima fascia.
 - [ ] Richiesta 21:30–23:00 su un campo con assegnazione 21:00–22:30 → non disponibile (UC23).
 - [ ] Ricerca con formato assente → `football_type_required`; la lista contiene una riga per struttura con almeno un campo di quel formato, ordinata per preferenze di struttura.

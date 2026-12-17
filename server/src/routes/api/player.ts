@@ -254,7 +254,10 @@ export function playerRouter(): Router {
       if (new Date(Date.UTC(p.year, p.month - 1, p.day)).toISOString().slice(0, 10) !== raw || isoWeekday(p) !== 1) throw httpError(400, "invalid_week");
       week = raw;
     }
-    const out = await playerCalendar(id, footballType, week);
+    // D67: `firstAvailable=true` chiede la settimana del primo orario disponibile (fino a 4 settimane); con `week` non ha senso
+    const firstAvailable = req.query.firstAvailable === "true";
+    if (req.query.firstAvailable !== undefined && (!firstAvailable || week)) throw httpError(400, "invalid_first_available");
+    const out = await playerCalendar(id, footballType, { week, firstAvailable });
     if (!out) throw httpError(404, "unknown_structure");
     res.json(out);
   });

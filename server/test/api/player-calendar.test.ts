@@ -48,6 +48,10 @@ describe("/api/player/structures/:id/calendar", () => {
     expect(ok.status).toBe(200);
     expect(ok.body).toMatchObject({ visible: true, week: "2037-06-01", openingTime: "14:00", closingTime: "23:00" });
     expect((await as(p.id).get(`/api/player/structures/${s.id}/calendar?footballType=5`)).body.visible).toBe(true);
+    // D67: firstAvailable=true da solo; con la settimana o con un altro valore e' un errore
+    expect((await as(p.id).get(`/api/player/structures/${s.id}/calendar?footballType=5&firstAvailable=true`)).body.visible).toBe(true);
+    expect((await as(p.id).get(`/api/player/structures/${s.id}/calendar?footballType=5&firstAvailable=true&week=2037-06-01`)).status).toBe(400);
+    expect((await as(p.id).get(`/api/player/structures/${s.id}/calendar?footballType=5&firstAvailable=1`)).status).toBe(400);
 
     // il gestore spegne il calendario
     expect((await g.get(`/api/gestore/structure?structureId=${s.id}`)).body.structure.playerCalendarVisible).toBe(true);

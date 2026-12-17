@@ -32,7 +32,7 @@ const setup = async (fieldsN = 2) => {
   return { s, fs };
 };
 const cal = async (id: string, now = NOW) => {
-  const c = await playerCalendar(id, 5, WEEK, now);
+  const c = await playerCalendar(id, 5, { week: WEEK }, now);
   if (!c || !c.visible) throw new Error("calendar not visible");
   return c;
 };
@@ -94,24 +94,30 @@ describe("playerCalendar", () => {
     expect((await cal(x.s.id, new Date(slot(DAY + 3, 0)))).starts.filter((s) => new Date(s.startAt) < slot(DAY + 3, 0))).toEqual([]);
   });
 
-  it("senza settimana: salta alla prima con un orario disponibile (fino a 3 dopo la corrente); altrimenti la corrente; con settimana esplicita nessun salto (D67)", async () => {
+  it("firstAvailable: la settimana del primo orario disponibile (fino a 3 dopo la corrente), altrimenti la corrente; senza parametri la corrente; con settimana esplicita nessun salto (D67)", async () => {
     const x = await setup(1);
-    const open = (await playerCalendar(x.s.id, 5, undefined, NOW))!;
+    const open = (await playerCalendar(x.s.id, 5, { firstAvailable: true }, NOW))!;
     if (!open.visible) throw new Error("hidden");
     expect(open.week).toBe("2037-04-27"); // NOW = 2037-05-01: nessuna disponibilita' entro 4 settimane, resta la corrente
     await free(x.fs[0]!.id, slot(DAY, 18), slot(DAY, 19, 30)); // sabato 2037-06-06
     // NOW due settimane prima della settimana col libero: salta a lunedi' 2037-06-01
     const now = new Date(Date.UTC(2037, 4, 19)); // mercoledi', settimana del 2037-05-18
-    const jumped = (await playerCalendar(x.s.id, 5, undefined, now))!;
+    const jumped = (await playerCalendar(x.s.id, 5, { firstAvailable: true }, now))!;
     if (!jumped.visible) throw new Error("hidden");
     expect(jumped.week).toBe("2037-06-01");
     expect(jumped.starts.find((s) => s.state === "available")).toBeDefined();
+    // solo gli inizi di quella settimana, gli stessi della lettura esplicita
+    expect(jumped.starts).toEqual((await playerCalendar(x.s.id, 5, { week: "2037-06-01" }, now) as typeof jumped).starts);
+    // senza parametri: la corrente, nessun salto
+    const plain = (await playerCalendar(x.s.id, 5, {}, now))!;
+    if (!plain.visible) throw new Error("hidden");
+    expect(plain.week).toBe("2037-05-18");
     // oltre le 4 settimane: la corrente
-    const far = (await playerCalendar(x.s.id, 5, undefined, new Date(Date.UTC(2037, 4, 4))))!;
+    const far = (await playerCalendar(x.s.id, 5, { firstAvailable: true }, new Date(Date.UTC(2037, 4, 4))))!;
     if (!far.visible) throw new Error("hidden");
     expect(far.week).toBe("2037-05-04");
     // settimana esplicita: esattamente quella, anche senza disponibilita'
-    const exact = (await playerCalendar(x.s.id, 5, "2037-05-25", now))!;
+    const exact = (await playerCalendar(x.s.id, 5, { week: "2037-05-25" }, now))!;
     if (!exact.visible) throw new Error("hidden");
     expect(exact.week).toBe("2037-05-25");
     expect(exact.starts.some((s) => s.state === "available")).toBe(false);
@@ -127,9 +133,9 @@ describe("playerCalendar", () => {
 
   it("calendario spento: solo visible:false; struttura sconosciuta: null; senza campi del formato: nessun inizio", async () => {
     const x = await setup(1);
-    expect((await playerCalendar(x.s.id, 8, WEEK, NOW))).toMatchObject({ visible: true, starts: [] });
+    expect((await playerCalendar(x.s.id, 8, { week: WEEK }, NOW))).toMatchObject({ visible: true, starts: [] });
     await db.update(schema.structures).set({ playerCalendarVisible: false }).where(eq(schema.structures.id, x.s.id));
-    expect(await playerCalendar(x.s.id, 5, WEEK, NOW)).toEqual({ visible: false });
-    expect(await playerCalendar("00000000-0000-4000-8000-000000000000", 5, WEEK, NOW)).toBeNull();
+    expect(await playerCalendar(x.s.id, 5, { week: WEEK }, NOW)).toEqual({ visible: false });
+    expect(await playerCalendar("00000000-0000-4000-8000-000000000000", 5, { week: WEEK }, NOW)).toBeNull();
   });
 });

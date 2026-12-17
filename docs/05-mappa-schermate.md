@@ -41,7 +41,7 @@ Con la manutenzione del ruolo accesa, al posto di ogni route protetta del ruolo 
 
 - **Route PWA:** /prenota/calendario (/prenota/modulo reindirizza qui)
 - **Regola:** 01 §2; D58, D67
-- **Backend:** GET /api/player/structures, GET /api/player/structures/:id/calendar, POST /api/searches (`structureId`)
+- **Backend:** GET /api/player/structures, GET /api/player/structures/:id/calendar (`week` o `firstAvailable=true`, D67), POST /api/searches (`structureId`)
 - Select formato e struttura (in ordine di preferenza), settimana lunedì–domenica per formato con due stati (D67): Disponibile si tocca,
   conferma e prenota subito (ricerca one to one); gli altri chip sono grigi e non si toccano. Si apre sul primo giorno
   con disponibilità (fino a 4 settimane). Calendario spento dal gestore: solo il messaggio.

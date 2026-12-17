@@ -126,7 +126,8 @@ describe("Calendario del giocatore: selettori", () => {
     expect(await screen.findByLabelText("Struttura")).toHaveValue(S1);
     expect(screen.getByLabelText("Tipologia di campi")).toHaveValue("5");
     await chip(/20:00: disponibile/);
-    expect(calls("/calendar")[0]![0]).toContain(`/api/player/structures/${S1}/calendar?footballType=5`);
+    // all'apertura si chiede la settimana del primo orario disponibile (D67)
+    expect(calls("/calendar")[0]![0]).toContain(`/api/player/structures/${S1}/calendar?footballType=5&firstAvailable=true`);
   });
 
   test("il formato delle preferenze vale come partenza", async () => {
@@ -221,7 +222,7 @@ describe("Calendario del giocatore: settimana e giorni", () => {
     expect(screen.getByText("7 gennaio – 13 gennaio")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Settimana successiva" }));
     expect(await screen.findByText("14 gennaio – 20 gennaio")).toBeInTheDocument();
-    expect(calls("/calendar").some(([u]) => String(u).includes("week=2030-01-14"))).toBe(true);
+    expect(calls("/calendar").some(([u]) => String(u).includes("week=2030-01-14") && !String(u).includes("firstAvailable"))).toBe(true);
     expect(await screen.findByText("Nessun orario prenotabile in questa settimana.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Settimana precedente" })).toBeEnabled();
   });
