@@ -35,6 +35,11 @@
   width: 22px;
 }
 
+/* «Esci» in fondo alla barra laterale del gestore (#142): solo da 1024px, mai stato attivo. */
+.logout {
+  display: none;
+}
+
 /* Navigazione laterale della shell gestore, da 1024px: stesso markup, hover e voce attiva restano quelli sopra. */
 @media (min-width: 1024px) {
   .gestore {
@@ -76,5 +81,24 @@
   .plan[data-state="alert"] {
     border-color: var(--color-conflict-rule);
     background: var(--color-conflict-bg);
+  }
+
+  .logout {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--space-3);
+    width: 100%;
+    height: var(--height-action);
+    margin-top: var(--space-2);
+    padding-inline: var(--space-3);
+    border-radius: var(--radius-md);
+    color: var(--color-muted);
+    font-size: var(--font-size-md);
+    text-align: left;
+  }
+
+  .logout:hover {
+    background: var(--color-bg);
   }
 }

@@ -15,6 +15,7 @@ import {
   Eye,
   EyeOff,
   Info,
+  LogOut,
   MapPin,
   MessageCircle,
   Pencil,
@@ -54,6 +55,7 @@ export type IconName =
   | "radio-on"
   | "star"
   | "info"
+  | "logout"
   | "eye"
   | "eye-off"
   | "play";
@@ -84,6 +86,7 @@ const ICONS: Record<IconName, LucideIcon> = {
   "radio-on": Circle,
   star: Star,
   info: Info,
+  logout: LogOut,
   eye: Eye,
   "eye-off": EyeOff,
 };

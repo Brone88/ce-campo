@@ -1096,6 +1096,35 @@ describe("card del piano nella sidebar (da 1024px)", () => {
   });
 });
 
+describe("«Esci» nella sidebar (da 1024px)", () => {
+  const h: Handler = (url) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState: "setup", changedAt: null, trialStartedAt: null, trialDays: 30, trialEndsAt: null, endedAfterPaid: false, priceEur: 9.99, billing: { available: false, subscription: null }, daysRemaining: null };
+    if (url.includes("/api/chat/history")) return { messages: [], nextBefore: null };
+    if (url.includes("/api/auth/logout")) return { ok: true };
+    return undefined;
+  };
+
+  test("anche senza card del piano è in fondo alla navigazione ed esce subito, senza conferma", async () => {
+    stubQueries({ [SHELL_QUERY]: true });
+    const f = stubFetch(h);
+    renderApp(<GestoreAccount />);
+    const nav = await screen.findByRole("navigation");
+    const esci = await within(nav).findByRole("button", { name: "Esci" });
+    expect(screen.queryByRole("region", { name: "Il tuo abbonamento" })).toBeNull();
+    fireEvent.click(esci);
+    await waitFor(() => expect(calls(f, "/api/auth/logout").length).toBe(1));
+  });
+
+  test("c'è anche sulla pagina della chat, che non ha la card del piano", async () => {
+    stubQueries({ [SHELL_QUERY]: true });
+    stubFetch(h);
+    renderApp(<GestoreHome />);
+    const nav = await screen.findByRole("navigation");
+    expect(within(nav).getByRole("button", { name: "Esci" })).toBeInTheDocument();
+  });
+});
+
 describe("home: stato vuoto della chat", () => {
   const title = "Che variazione segniamo?";
   const message = { id: uuid(9), role: "user", text: "Il campo 2 è occupato", widgets: [], createdAt: "2026-01-01T10:00:00.000Z" };

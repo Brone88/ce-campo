@@ -6,6 +6,7 @@ import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
 import { Icon, type IconName } from "../Icon/Icon";
 import styles from "./BottomNav.module.css";
+import { SidebarLogout } from "./SidebarLogout";
 
 interface NavItem {
   to: string;
@@ -31,7 +32,7 @@ const ITEMS: Record<"player" | "gestore", NavItem[]> = {
 
 /** «Navigazione mobile · persistente». */
 /** `hideChat`: con la chat fissa del gestore la voce «Chat» non c'è (la chat è sempre a destra). */
-/** `footer`: ultimo elemento della barra laterale del gestore (card del piano), in fondo. */
+/** `footer`: in fondo alla barra laterale del gestore (card del piano), sopra «Esci» (#142), che c'è su ogni pagina del gestore. */
 export function BottomNav({ variant, hideChat = false, footer }: { variant: "player" | "gestore"; hideChat?: boolean; footer?: ReactNode }) {
   const t = useCopy();
   const { pathname } = useLocation();
@@ -47,7 +48,12 @@ export function BottomNav({ variant, hideChat = false, footer }: { variant: "pla
           <span className={styles.label}>{t(item.label)}</span>
         </NavLink>
       ))}
-      {footer && <div className={styles.footer}>{footer}</div>}
+      {variant === "gestore" && (
+        <div className={styles.footer}>
+          {footer}
+          <SidebarLogout />
+        </div>
+      )}
     </nav>
   );
 }

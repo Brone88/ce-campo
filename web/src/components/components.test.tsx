@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -46,15 +47,22 @@ describe("AppHeader", () => {
 });
 
 describe("BottomNav: footer", () => {
-  test("il footer è l'ultimo elemento della navigazione del gestore", () => {
-    renderWithApp(<BottomNav variant="gestore" footer={<p>Piano</p>} />);
-    const nav = screen.getByRole("navigation");
-    expect(nav.lastElementChild).toContainElement(screen.getByText("Piano"));
+  // «Esci» usa la sessione: un QueryClient senza richieste basta
+  const withQuery = (ui: ReactElement) => renderWithApp(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { enabled: false } } })}>{ui}</QueryClientProvider>);
+  test("in fondo alla navigazione del gestore: il footer, poi «Esci» (#142)", () => {
+    withQuery(<BottomNav variant="gestore" footer={<p>Piano</p>} />);
+    const last = screen.getByRole("navigation").lastElementChild;
+    expect(last).toContainElement(screen.getByText("Piano"));
+    expect(last?.lastElementChild).toBe(screen.getByRole("button", { name: "Esci" }));
   });
 
-  test("senza footer non c'è niente in più, nemmeno per il giocatore", () => {
-    const { container } = renderWithApp(<BottomNav variant="gestore" />);
-    expect(container.querySelectorAll("nav > :not(a)")).toHaveLength(0);
+  test("senza footer il gestore ha solo «Esci» in fondo; il giocatore niente in più", () => {
+    const { container, unmount } = withQuery(<BottomNav variant="gestore" />);
+    expect(container.querySelectorAll("nav > :not(a)")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Esci" })).toBeInTheDocument();
+    unmount();
+    const player = withQuery(<BottomNav variant="player" />);
+    expect(player.container.querySelectorAll("nav > :not(a)")).toHaveLength(0);
   });
 });
 
