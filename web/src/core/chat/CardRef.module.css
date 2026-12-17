@@ -19,6 +19,13 @@
   --ref-shimmer: var(--color-bg);
 }
 
+/* Prenotata: bordo e fondo della barra fissata prenotata, stesse misure della riga; il fondo resta anche al tocco. */
+.ref[data-state="booked"],
+.ref[data-state="booked"]:is(button):is(:hover, :active) {
+  border-color: var(--color-booked-rule);
+  background: var(--color-booked-bg);
+}
+
 .rows {
   display: block;
 }

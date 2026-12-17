@@ -11,6 +11,8 @@ export interface CardRefRow {
   status: string;
   /** Verifica in corso (stato vivo): una fascia leggera scorre sullo sfondo della riga. */
   pending?: boolean;
+  /** Prenotata: la riga prende bordo e fondo della barra fissata prenotata. */
+  booked?: boolean;
 }
 
 interface CardRefProps {
@@ -22,6 +24,7 @@ interface CardRefProps {
 /** Riga di riferimento: al posto di una scheda già mostrata più in alto o più in basso; dice lo stato di adesso (a parlare, per chi non vede, è l'occhiello della barra fissata), il tocco porta alla scheda o alla pratica. */
 export function CardRef({ rows, onOpen }: CardRefProps) {
   const t = useCopy();
+  const state = rows.length > 0 && rows.every((r) => r.booked) ? "booked" : undefined;
   const content = (
     <>
       <span className={styles.rows}>
@@ -36,11 +39,11 @@ export function CardRef({ rows, onOpen }: CardRefProps) {
     </>
   );
   return onOpen ? (
-    <button type="button" className={styles.ref} data-ref aria-live="off" onClick={onOpen}>
+    <button type="button" className={styles.ref} data-state={state} data-ref aria-live="off" onClick={onOpen}>
       {content}
     </button>
   ) : (
-    <div className={styles.ref} data-ref aria-live="off">
+    <div className={styles.ref} data-state={state} data-ref aria-live="off">
       {content}
     </div>
   );
@@ -63,6 +66,7 @@ export function CardRefAccordion({ row, children, onToggle }: CardRefAccordionPr
       <button
         type="button"
         className={styles.ref}
+        data-state={row.booked ? "booked" : undefined}
         aria-expanded={open}
         aria-controls={open ? bodyId : undefined}
         onClick={() => {

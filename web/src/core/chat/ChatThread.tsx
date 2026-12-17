@@ -56,7 +56,7 @@ function MessageView({ message, onAction, disabled, groups }: { message: ChatMes
     const src = groups?.source(w);
     const { state, label } = liveStatus(w, src, t);
     // la fascia che scorre solo con lo stato vivo «in verifica» di una ricerca attiva: quello salvato non dice niente di adesso
-    return { title: w.title, status: label ?? t(`result.status.${state}`), pending: state === "pending" && src !== undefined && "option" in src && isActiveSearch(src.status) };
+    return { title: w.title, status: label ?? t(`result.status.${state}`), pending: state === "pending" && src !== undefined && "option" in src && isActiveSearch(src.status), booked: state === "booked" };
   };
   // fissata: apre la sua barra; altrimenti il dettaglio della ricerca o della prenotazione
   const openOf = (group: string): (() => void) | undefined => {
