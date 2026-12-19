@@ -535,6 +535,7 @@ export const app = {
   "contactChange.identity.title": "Conferma che sei tu", // TODO(copy:app)
   "contactChange.identity.password": "Password attuale", // TODO(copy:app)
   "contactChange.identity.code": "Codice di conferma", // TODO(copy:app)
+  "contactChange.identity.google": "Conferma con Google", // TODO(copy:app)
   "contactChange.sentTo": "Codice inviato a {target}", // TODO(copy:app)
   "contactChange.new.title.email": "Nuova email", // TODO(copy:app)
   "contactChange.new.title.phone": "Nuovo numero", // TODO(copy:app)
@@ -565,6 +566,8 @@ export const app = {
   "contactChange.err.invalid.phone": "Controlla il numero: scrivilo con il prefisso, ad esempio +39 333 1234567.", // TODO(copy:app)
   "contactChange.err.same.email": "È già la tua email attuale.", // TODO(copy:app)
   "contactChange.err.same.phone": "È già il tuo numero attuale.", // TODO(copy:app)
+  "contactChange.err.googleMismatch": "Hai scelto un account Google diverso da quello collegato. Riprova con l’account con cui accedi.", // TODO(copy:app)
+  "contactChange.err.googleFailed": "Conferma con Google non riuscita. Riprova.", // TODO(copy:app)
   "contactChange.err.confirmExpired": "La conferma è scaduta. Ripeti la verifica per continuare.", // TODO(copy:app)
 
   // Eliminazione account

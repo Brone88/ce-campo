@@ -221,3 +221,19 @@ describe("Verify: ripresa della prenotazione", () => {
     expect(where()).toBe("/account/verifiche");
   });
 });
+
+describe("Verify: conferma con Google dall'account", () => {
+  test("senza password e con email non verificata, ?conferma=ok apre il nuovo recapito e toglie il parametro", async () => {
+    me = meWith({ email: false, phone: true, identity: false });
+    renderVerify("/account/verifiche?conferma=ok");
+    expect(await screen.findByText("Nuova email")).toBeInTheDocument();
+    await waitFor(() => expect(where()).toBe("/account/verifiche"));
+  });
+
+  test("«Cambia email» mostra «Conferma con Google» senza password", async () => {
+    me = meWith({ email: false, phone: true, identity: false });
+    renderVerify("/account/verifiche");
+    fireEvent.click(await screen.findByRole("button", { name: "Cambia email" }));
+    expect(await screen.findByRole("button", { name: "Conferma con Google" })).toBeInTheDocument();
+  });
+});

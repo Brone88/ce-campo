@@ -113,11 +113,11 @@ export function OtpForm({ withPhone, onRequest, onVerify, onVerified }: OtpFormP
 }
 
 /** «Cambia» di email o telefono del giocatore: legge i canali per sapere quale cadrebbe col cambio. */
-function PlayerContactChange({ kind, current, hasPassword, hideCurrent }: { kind: "email" | "phone"; current: string; hasPassword: boolean; hideCurrent?: boolean }) {
+function PlayerContactChange({ kind, current, hasPassword, hideCurrent, googleConfirm }: { kind: "email" | "phone"; current: string; hasPassword: boolean; hideCurrent?: boolean; googleConfirm?: boolean }) {
   const channels = useQuery({ queryKey: ["me", "channels"], queryFn: () => api.me.channels() });
   const provider = kind === "email" ? "email" : "whatsapp";
   const linked = !!channels.data?.channels.some((c) => c.provider === provider && c.linked);
-  return <ContactChange kind={kind} role="player" current={current} channelLinked={linked} channelsPath="/account/canali" hasPassword={hasPassword} hideCurrent={hideCurrent} />;
+  return <ContactChange kind={kind} role="player" current={current} channelLinked={linked} channelsPath="/account/canali" hasPassword={hasPassword} hideCurrent={hideCurrent} googleConfirm={googleConfirm} />;
 }
 
 /**
@@ -175,7 +175,7 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
   const Frame = account ? PlayerFrame : PlainFrame;
 
   const change = (kind: "email" | "phone", hideCurrent?: boolean) => (
-    <PlayerContactChange kind={kind} current={(kind === "email" ? me.user.email : me.user.phone) ?? ""} hasPassword={hasPassword} hideCurrent={hideCurrent} />
+    <PlayerContactChange kind={kind} current={(kind === "email" ? me.user.email : me.user.phone) ?? ""} hasPassword={hasPassword} hideCurrent={hideCurrent} googleConfirm={!hasPassword && !v.email} />
   );
   const emailStep = (index: number) => (
     <Step

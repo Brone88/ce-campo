@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
 import { testConfig } from "../../test/helpers";
@@ -32,7 +32,12 @@ function stub(replies: Replies) {
 
 const fail = (status: number, error: string, extra: object = {}): Reply => ({ status, body: { error, ...extra } });
 
-function setup(props: Partial<React.ComponentProps<typeof ContactChange>> = {}) {
+function Where() {
+  const l = useLocation();
+  return <div data-testid="where">{l.pathname + l.search}</div>;
+}
+
+function setup(props: Partial<React.ComponentProps<typeof ContactChange>> = {}, url = "/") {
   const qc = new QueryClient();
   const invalidate = vi.spyOn(qc, "invalidateQueries");
   const all = {
@@ -48,8 +53,9 @@ function setup(props: Partial<React.ComponentProps<typeof ContactChange>> = {}) 
     <QueryClientProvider client={qc}>
       <StaticConfigProvider config={testConfig()}>
         <ToastProvider>
-          <MemoryRouter>
+          <MemoryRouter initialEntries={[url]}>
             <ContactChange {...p} />
+            <Where />
           </MemoryRouter>
         </ToastProvider>
       </StaticConfigProvider>
@@ -249,4 +255,104 @@ test("normalizePhone: toglie separatori e assume +39", () => {
   expect(normalizePhone("(333) 111-22.33")).toBe("+393331112233");
   expect(normalizePhone("+39 333 1112233")).toBe("+393331112233");
   expect(normalizePhone("0039 333 1112233")).toBe("+393331112233");
+});
+
+describe("ContactChange: conferma con Google (senza password, email non verificata)", () => {
+  const google = { kind: "email" as const, hasPassword: false, googleConfirm: true, current: "g@example.com", hideCurrent: true };
+  const where = () => screen.getByTestId("where").textContent;
+  let assign: ReturnType<typeof vi.fn>;
+  const stubLocation = () => {
+    assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+  };
+  afterEach(() => sessionStorage.clear());
+
+  test("«Cambia email»: nessun codice richiesto, un solo pulsante che porta a Google", async () => {
+    const calls = stub({});
+    stubLocation();
+    setup(google);
+    await click("Cambia email");
+    expect(await screen.findByText("Conferma che sei tu")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Codice di conferma")).toBeNull();
+    await click("Conferma con Google");
+    expect(assign).toHaveBeenCalledWith(expect.stringMatching(/\/api\/auth\/google\/start\?reauth=1$/));
+    expect(calls.filter((c) => c.path.includes("reauth"))).toHaveLength(0);
+  });
+
+  test("ritorno ok: si apre il passo del nuovo recapito e il parametro sparisce, gli altri restano", async () => {
+    const calls = stub({});
+    setup(google, "/account/verifiche?x=1&conferma=ok");
+    expect(await screen.findByLabelText("Email")).toBeInTheDocument();
+    expect(where()).toBe("/account/verifiche?x=1");
+    expect(calls).toHaveLength(0);
+  });
+
+  test("ritorno altro-account: passo di conferma con errore in linea, senza toast né richieste", async () => {
+    const calls = stub({});
+    setup(google, "/account/verifiche?conferma=altro-account");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Hai scelto un account Google diverso da quello collegato. Riprova con l’account con cui accedi.");
+    expect(screen.getByRole("button", { name: "Conferma con Google" })).toBeInTheDocument();
+    expect(where()).toBe("/account/verifiche");
+    expect(calls).toHaveLength(0);
+  });
+
+  test("ritorno errore", async () => {
+    setup(google, "/account/verifiche?conferma=errore");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Conferma con Google non riuscita. Riprova.");
+  });
+
+  test("senza modalità google il parametro si toglie e il flusso non si apre", async () => {
+    setup({ ...google, googleConfirm: false, hasPassword: true }, "/account/verifiche?conferma=ok");
+    await waitFor(() => expect(where()).toBe("/account/verifiche"));
+    expect(screen.queryByLabelText("Email")).toBeNull();
+    expect(screen.getByRole("button", { name: "Cambia email" })).toBeInTheDocument();
+  });
+
+  test("telefono nella stessa modalità: il ritorno riapre il telefono, non l'email", async () => {
+    stubLocation();
+    stub({});
+    const first = setup({ ...google, kind: "phone", current: "+39 333 1112233", hideCurrent: false });
+    await click("Cambia telefono");
+    await click("Conferma con Google");
+    first.unmount();
+    setup({ ...google, kind: "phone", current: "+39 333 1112233" }, "/x?conferma=ok");
+    expect(await screen.findByLabelText("Telefono")).toBeInTheDocument();
+  });
+
+  test("senza password ma con email verificata si usa ancora il codice", async () => {
+    const calls = stub({});
+    setup({ ...google, googleConfirm: false });
+    await click("Cambia email");
+    expect(await screen.findByLabelText("Codice di conferma")).toBeInTheDocument();
+    expect(calls.filter((c) => c.path === "/api/auth/reauth/otp/request")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Conferma con Google" })).toBeNull();
+  });
+
+  test("403 sulla verifica: torna alla conferma con Google, senza inviare codici", async () => {
+    const calls = stub({ "/api/auth/phone/otp/verify": fail(403, "reauth_required") });
+    sessionStorage.setItem("cecampo.contactChangeKind", "phone");
+    setup({ ...google, kind: "phone", current: "+39 333 1112233", hideCurrent: false }, "/x?conferma=ok");
+    await type("Telefono", "333 9998877");
+    await click("Invia il codice");
+    await type("Codice", "1234");
+    await click("Verifica codice");
+    expect(await screen.findByText(/La conferma è scaduta/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Conferma con Google" })).toBeInTheDocument();
+    expect(calls.filter((c) => c.path.includes("reauth"))).toHaveLength(0);
+  });
+});
+
+describe("ContactChange: 403 sulla verifica del telefono", () => {
+  test("con password: torna al passo identità con l'avviso", async () => {
+    stub({ "/api/auth/phone/otp/verify": fail(403, "reauth_required") });
+    setup();
+    await passPassword();
+    await type("Telefono", "333 9998877");
+    await click("Invia il codice");
+    await type("Codice", "1234");
+    await click("Verifica codice");
+    expect(await screen.findByText(/La conferma è scaduta/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Password attuale")).toBeInTheDocument();
+  });
 });

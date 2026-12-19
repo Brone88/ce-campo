@@ -257,10 +257,10 @@ Con la manutenzione del ruolo accesa, al posto di ogni route protetta del ruolo 
 
 - La tua posizione — `web/src/pages/player/Position.tsx` (`/account/posizione`); testi in `web/src/copy/app.ts`
 
-### Dati e sicurezza (D68, Trello #151)
+### Dati e sicurezza (D68, Trello #151 e #152)
 
 - Giocatore `/account/verifiche` (`web/src/pages/player/Verify.tsx`), gestore `/gestore/account/sicurezza` (`web/src/pages/gestore/Security.tsx`); flusso condiviso in `web/src/components/ContactChange/`
-- **Backend:** POST /api/auth/reauth/password, /api/auth/reauth/otp/request, /api/auth/reauth/otp/verify, poi /api/auth/email/otp/* e /api/auth/phone/otp/* (gestore: /api/gestore/phone/otp/*)
+- **Backend:** POST /api/auth/reauth/password, /api/auth/reauth/otp/request, /api/auth/reauth/otp/verify, GET /api/auth/google/start?reauth=1 (senza password e con email non verificata; ritorno con `?conferma=ok`, `altro-account` o `errore`), poi /api/auth/email/otp/* e /api/auth/phone/otp/* (gestore: /api/gestore/phone/otp/*)
 
 ### Elimina account
 

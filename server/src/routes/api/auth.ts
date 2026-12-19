@@ -63,23 +63,30 @@ function otpRequestResponse(r: OtpRequestResult, res: import("express").Response
 function otpVerifyResponse(r: OtpVerifyResult, res: import("express").Response, onOk?: () => Promise<unknown>) {
   if (r.ok) return Promise.resolve(onOk?.()).then(() => res.json({ ok: true }));
   if (r.reason === "send_failed") return res.status(502).json({ error: "send_failed" });
-  const status = r.reason === "locked" ? 429 : r.reason === "expired" ? 410 : r.reason === "not_found" ? 404 : r.reason === "email_in_use" || r.reason === "phone_in_use" ? 409 : 400;
+  const status = r.reason === "locked" ? 429 : r.reason === "expired" ? 410 : r.reason === "not_found" ? 404 : r.reason === "reauth_required" ? 403 : r.reason === "email_in_use" || r.reason === "phone_in_use" ? 409 : 400;
   return res.status(status).json({ error: r.reason });
 }
 
 /** Cambiare un telefono gia' verificato richiede una conferma d'identita' recente della sessione. */
-export async function assertPhoneChangeAllowed(req: Request, phoneRaw: string): Promise<void> {
+export async function assertPhoneChangeAllowed(req: Request, phoneRaw: string): Promise<boolean> {
   const phone = normalizePhone(phoneRaw);
-  if (!phone) return; // numero non valido: lo rifiuta la richiesta dell'OTP
+  if (!phone) return false; // numero non valido: lo rifiuta la richiesta dell'OTP
   const [u] = await db.select({ p: users.phoneE164, at: users.phoneVerifiedAt }).from(users).where(eq(users.id, requireUserId(req)));
-  if (u?.at && u.p && u.p !== phone) await assertRecentReauth(req);
+  if (!(u?.at && u.p && u.p !== phone)) return false;
+  await assertRecentReauth(req);
+  return true;
 }
 
 /** Dopo la verifica di un nuovo telefono: avviso se era un cambio. Mai bloccante. */
 export async function afterPhoneVerified(userId: string, phoneRaw: string, r: Extract<OtpVerifyResult, { ok: true }>): Promise<void> {
   if (!r.changed) return;
-  const [u] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId));
-  await notifyContactChange({ userId, kind: "phone", previousEmail: null, newValue: normalizePhone(phoneRaw) ?? phoneRaw, unlinked: r.unlinked, role: u?.role ?? "player" });
+  // best-effort: nessun errore (nemmeno la select del ruolo) deve far fallire una verifica gia' riuscita
+  try {
+    const [u] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId));
+    await notifyContactChange({ userId, kind: "phone", previousEmail: null, newValue: normalizePhone(phoneRaw) ?? phoneRaw, unlinked: r.unlinked, role: u?.role ?? "player" });
+  } catch (e) {
+    console.error("[auth] avviso di cambio telefono non inviato:", (e as Error).message);
+  }
 }
 
 async function normalizeNewEmail(req: Request, userId: string, requested: string | undefined) {
@@ -177,7 +184,10 @@ export function authRouter(opts: AppOptions): Router {
         await destroyUserSessions(userId, req.cookies?.[SESSION_COOKIE]).catch((e) => console.error("[auth] sessioni non chiuse:", (e as Error).message));
         await syncStripeEmail(userId);
       }
-      if (out.changed) await notifyContactChange({ userId, kind: "email", previousEmail: out.previous, newValue: target.trim().toLowerCase(), unlinked: out.unlinked, role: "player" });
+      if (out.changed) {
+        const [ru] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).catch(() => []); // a cambio fatto un errore qui non deve dare 500
+        await notifyContactChange({ userId, kind: "email", previousEmail: out.previous, newValue: target.trim().toLowerCase(), unlinked: out.unlinked, role: ru?.role ?? "player" });
+      }
     });
   });
 
@@ -186,7 +196,10 @@ export function authRouter(opts: AppOptions): Router {
   const passwordMethodOf = async (userId: string) =>
     (await db.select().from(authMethods).where(and(eq(authMethods.userId, userId), eq(authMethods.type, "password"))))[0];
 
-  r.post("/reauth/password", strict, requireUser, async (req, res) => {
+  // 5 password errate ogni 10 minuti per utente (le riuscite non contano): `strict` e' per IP e non basta
+  const passwordAttempts = limiter(opts.rateLimit, 10 * 60_000, 5, "rate_limited", { keyGenerator: (req) => `reauth:${req.user?.id ?? "anon"}`, skipSuccessfulRequests: true });
+
+  r.post("/reauth/password", strict, requireUser, passwordAttempts, async (req, res) => {
     const userId = requireUserId(req);
     const body = parse(ReauthPasswordSchema, req.body);
     const m = await passwordMethodOf(userId);
@@ -214,8 +227,8 @@ export function authRouter(opts: AppOptions): Router {
 
   r.post("/phone/otp/request", otpLimit, requireUser, async (req, res) => {
     const body = parse(PhoneOtpRequestSchema, req.body);
-    await assertPhoneChangeAllowed(req, body.phone);
-    otpRequestResponse(await requestPhoneOtp(requireUserId(req), body.phone), res);
+    const changeConfirmed = await assertPhoneChangeAllowed(req, body.phone);
+    otpRequestResponse(await requestPhoneOtp(requireUserId(req), body.phone, changeConfirmed), res);
   });
 
   r.post("/phone/otp/verify", otpLimit, requireUser, async (req, res) => {
@@ -237,7 +250,7 @@ export function authRouter(opts: AppOptions): Router {
     const token = randomBytes(32).toString("base64url");
     const link = `${env.WEB_BASE_URL.replace(/\/$/, "")}/recupera?token=${token}`;
     try {
-      await inShortOperation({ type: "verification", userId: u.id, actorRole: "player", channel: "email" }, async () => {
+      await inShortOperation({ type: "verification", userId: u.id, actorRole: u.role, channel: "email" }, async () => {
         const subject = `${brand.serviceName} - Recupera l'accesso`;
         await sendEmail({
           to: u.email,
@@ -296,10 +309,13 @@ export function authRouter(opts: AppOptions): Router {
   const googleRedirectUri = () => `${env.PUBLIC_BASE_URL.replace(/\/$/, "")}/api/auth/google/callback`;
   const webRedirect = (path: string) => `${env.WEB_BASE_URL.replace(/\/$/, "")}${path}`;
 
-  r.get("/google/start", strict, (_req, res) => {
+  /** Il cookie di stato porta anche lo scopo: `<state>` per l'accesso, `<state>.r` per la conferma d'identita'. */
+  r.get("/google/start", strict, (req, res) => {
     if (!googleEnabled()) return void res.status(404).json({ error: "feature_disabled" });
+    const reauth = req.query.reauth === "1";
+    if (reauth && !req.user) return void res.redirect(webRedirect("/accedi"));
     const state = randomBytes(24).toString("base64url");
-    res.cookie(OAUTH_STATE_COOKIE, state, { httpOnly: true, secure: env.PUBLIC_BASE_URL.startsWith("https://"), sameSite: "lax", maxAge: 10 * 60_000, path: "/api/auth/google" });
+    res.cookie(OAUTH_STATE_COOKIE, reauth ? `${state}.r` : state, { httpOnly: true, secure: env.PUBLIC_BASE_URL.startsWith("https://"), sameSite: "lax", maxAge: 10 * 60_000, path: "/api/auth/google" });
     const q = new URLSearchParams({
       client_id: env.GOOGLE_OAUTH_CLIENT_ID!,
       redirect_uri: googleRedirectUri(),
@@ -312,35 +328,59 @@ export function authRouter(opts: AppOptions): Router {
     res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${q.toString()}`);
   });
 
+  type GoogleClaims = { iss?: string; aud?: string; exp?: number; sub?: string; email?: string; email_verified?: boolean; name?: string; given_name?: string; family_name?: string; hd?: string; nonce?: string };
+  /** Scambio del code e controllo dei claims: comune ad accesso e conferma d'identita'. */
+  async function googleClaims(code: string, state: string): Promise<{ claims: GoogleClaims & { sub: string } } | { error: string }> {
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: env.GOOGLE_OAUTH_CLIENT_ID!,
+        client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET!,
+        redirect_uri: googleRedirectUri(),
+        grant_type: "authorization_code",
+      }),
+    });
+    if (!tokenRes.ok) return { error: "google_token" };
+    const { id_token } = (await tokenRes.json()) as { id_token?: string };
+    // L'id_token arriva direttamente dall'endpoint token su TLS: la firma non va riverificata (OIDC core §3.1.3.7).
+    const claims = JSON.parse(Buffer.from((id_token ?? "").split(".")[1] ?? "", "base64url").toString("utf8")) as GoogleClaims;
+    const issOk = claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com";
+    if (!issOk || claims.aud !== env.GOOGLE_OAUTH_CLIENT_ID || !claims.exp || claims.exp * 1000 < Date.now() || !claims.sub || claims.nonce !== sha256(state).slice(0, 32)) {
+      return { error: "google_claims" };
+    }
+    return { claims: { ...claims, sub: claims.sub } };
+  }
+
   r.get("/google/callback", strict, async (req: Request, res) => {
     if (!googleEnabled()) return void res.status(404).json({ error: "feature_disabled" });
     const fail = (code: string) => res.redirect(webRedirect(`/accedi?error=${code}`));
     const state = typeof req.query.state === "string" ? req.query.state : "";
     const code = typeof req.query.code === "string" ? req.query.code : "";
-    const cookieState = req.cookies?.[OAUTH_STATE_COOKIE];
+    const rawCookie = req.cookies?.[OAUTH_STATE_COOKIE];
+    const dot = typeof rawCookie === "string" ? rawCookie.indexOf(".") : -1;
+    const cookieState = typeof rawCookie === "string" && dot >= 0 ? rawCookie.slice(0, dot) : rawCookie;
+    const reauth = typeof rawCookie === "string" && dot >= 0 && rawCookie.slice(dot + 1) === "r";
     res.clearCookie(OAUTH_STATE_COOKIE, { path: "/api/auth/google" });
-    if (!code || !state || state !== cookieState) return void fail("google_state");
+    // Con state e cookie diversi lo scopo non e' affidabile: errore di accesso, mai la pagina di sicurezza.
+    if (!state || state !== cookieState) return void fail("google_state");
+    // Conferma d'identita': solo l'esito sulla pagina di sicurezza del ruolo; mai utenti, sessioni o collegamenti.
+    const reauthEnd = (outcome: "ok" | "errore" | "altro-account") => {
+      if (!req.user) return void res.redirect(webRedirect("/accedi"));
+      res.redirect(webRedirect(`${req.user.role === "gestore" ? "/gestore/account/sicurezza" : "/account/verifiche"}?conferma=${outcome}`));
+    };
+    if (!code) return void (reauth ? reauthEnd("errore") : fail("google_state"));
     try {
-      const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          code,
-          client_id: env.GOOGLE_OAUTH_CLIENT_ID!,
-          client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET!,
-          redirect_uri: googleRedirectUri(),
-          grant_type: "authorization_code",
-        }),
-      });
-      if (!tokenRes.ok) return void fail("google_token");
-      const { id_token } = (await tokenRes.json()) as { id_token?: string };
-      // L'id_token arriva direttamente dall'endpoint token su TLS: la firma non va riverificata (OIDC core §3.1.3.7).
-      const claims = JSON.parse(Buffer.from((id_token ?? "").split(".")[1] ?? "", "base64url").toString("utf8")) as {
-        iss?: string; aud?: string; exp?: number; sub?: string; email?: string; email_verified?: boolean; name?: string; given_name?: string; family_name?: string; hd?: string; nonce?: string;
-      };
-      const issOk = claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com";
-      if (!issOk || claims.aud !== env.GOOGLE_OAUTH_CLIENT_ID || !claims.exp || claims.exp * 1000 < Date.now() || !claims.sub || claims.nonce !== sha256(state).slice(0, 32)) {
-        return void fail("google_claims");
+      const got = await googleClaims(code, state);
+      if ("error" in got) return void (reauth ? reauthEnd("errore") : fail(got.error));
+      const claims = got.claims;
+      if (reauth) {
+        if (!req.user) return void reauthEnd("errore");
+        const [m] = await db.select({ userId: authMethods.userId }).from(authMethods).where(and(eq(authMethods.type, "google"), eq(authMethods.googleSub, claims.sub)));
+        if (!m || m.userId !== req.user.id) return void reauthEnd("altro-account");
+        await markReauth(req);
+        return void reauthEnd("ok");
       }
       const [byGoogle] = await db.select().from(authMethods).where(and(eq(authMethods.type, "google"), eq(authMethods.googleSub, claims.sub)));
       if (byGoogle) {
@@ -389,6 +429,7 @@ export function authRouter(opts: AppOptions): Router {
       res.redirect(webRedirect("/"));
     } catch (e) {
       console.error("[auth] google callback failed:", (e as Error).message);
+      if (reauth) return void reauthEnd("errore");
       fail("google_error");
     }
   });

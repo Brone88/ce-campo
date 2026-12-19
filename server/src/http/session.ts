@@ -43,9 +43,9 @@ export function cookieOptions(maxAgeMs: number): CookieOptions {
 
 /* ───────────────────────── Utenti ───────────────────────── */
 
-export async function structureIdsOf(userId: string): Promise<string[]> {
+export async function structureIdsOf(userId: string, tx: Pick<typeof db, "select"> = db): Promise<string[]> {
   const { structures, structureMembers } = schema;
-  const rows = await db
+  const rows = await tx
     .select({ id: structures.id })
     .from(structures)
     .leftJoin(structureMembers, eq(structureMembers.structureId, structures.id))

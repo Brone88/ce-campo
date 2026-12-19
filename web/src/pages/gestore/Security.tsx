@@ -31,6 +31,7 @@ export function GestoreSecurity() {
       channelsPath="/gestore/account/canali"
       hasPassword={hasPassword}
       hideCurrent={hideCurrent}
+      googleConfirm={!hasPassword && !me.verification.email}
     />
   );
 

@@ -232,7 +232,7 @@ Il giocatore **può sempre parlare** con l'agente: chiedere informazioni, prepar
 - Email, telefono e identità sono mostrati come tre verifiche **separate**. Per l'identità si può mostrare il
   metodo usato (SPID o CIE).
 - **Cambio di telefono ed email (D68):** «Cambia» accanto al recapito verificato → conferma d'identità (password, o codice
-  sull'email attuale per chi ha solo Google) → nuovo recapito → codice. Le stesse regole valgono per il gestore.
+  sull'email attuale per chi ha solo Google; se quell'email non è verificata, conferma con Google) → nuovo recapito → codice. Le stesse regole valgono per il gestore.
 - Non c'è una lista «Preferiti campi» nell'Account: la ricerca si precompila dall'ultima selezione compatibile.
 - «Dati e sicurezza» gestisce anche Google (collega / scollega), passkey (nome, data di creazione, ultimo uso,
   aggiungi / rimuovi) ed email e password.

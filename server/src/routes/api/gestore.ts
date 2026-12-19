@@ -233,8 +233,8 @@ export function gestoreRouter(opts: AppOptions): Router {
   /** Telefono del gestore: verificato via OTP; diventa il telefono di contatto della struttura (fallback). */
   r.post("/phone/otp/request", limiter(opts.rateLimit, 10 * 60_000, 20), async (req, res) => {
     const b = parse(PhoneOtpRequestSchema, req.body);
-    await assertPhoneChangeAllowed(req, b.phone);
-    const out = await requestPhoneOtp(requireUserId(req), b.phone);
+    const changeConfirmed = await assertPhoneChangeAllowed(req, b.phone);
+    const out = await requestPhoneOtp(requireUserId(req), b.phone, changeConfirmed);
     if (out.ok) return void res.json({ ok: true, expiresAt: out.expiresAt.toISOString() });
     const status = out.reason === "cooldown" ? 429 : out.reason === "phone_in_use" ? 409 : out.reason === "send_failed" ? 502 : 400;
     res.status(status).json({ error: out.reason, retryAfterSeconds: out.retryAfterSeconds });
@@ -243,10 +243,7 @@ export function gestoreRouter(opts: AppOptions): Router {
     const userId = requireUserId(req);
     const b = parse(PhoneOtpVerifySchema, req.body);
     const out = await verifyPhoneOtp(userId, b.phone, b.code);
-    if (!out.ok) return void res.status(out.reason === "locked" ? 429 : out.reason === "expired" ? 410 : out.reason === "not_found" ? 404 : out.reason === "phone_in_use" ? 409 : 400).json({ error: out.reason });
-    const [u] = await db.select({ p: users.phoneE164 }).from(users).where(eq(users.id, userId));
-    const ids = await structureIdsOf(userId);
-    if (ids.length && u?.p) await db.update(structures).set({ contactPhoneE164: u.p, updatedAt: new Date() }).where(inArray(structures.id, ids));
+    if (!out.ok) return void res.status(out.reason === "locked" ? 429 : out.reason === "expired" ? 410 : out.reason === "not_found" ? 404 : out.reason === "reauth_required" ? 403 : out.reason === "phone_in_use" ? 409 : 400).json({ error: out.reason });
     // Con il telefono verificato una bozza completa si attiva da sola; un errore qui non fa fallire la verifica.
     await activateReadyDrafts(userId).catch((e) => console.error("[gestore] auto-attivazione fallita:", (e as Error).message));
     await afterPhoneVerified(userId, b.phone, out);

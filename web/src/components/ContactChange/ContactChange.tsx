@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, errorBody } from "../../core/api";
+import { useSearchParams } from "react-router-dom";
+import { api, apiUrl, ApiError, errorBody } from "../../core/api";
 import { ME_KEY } from "../../core/session";
 import form from "../../pages/player/Form.module.css";
 import { useCopy } from "../../lib/useCopy";
@@ -13,6 +14,23 @@ import styles from "./ContactChange.module.css";
 
 type Step = "idle" | "identity" | "contact" | "code";
 
+/** Quale cambio ha mandato l'utente a Google: al ritorno si riapre quello (default email). Solo sessionStorage, in try/catch. */
+const GOOGLE_KIND_KEY = "cecampo.contactChangeKind";
+function rememberKind(kind: "email" | "phone"): void {
+  try {
+    sessionStorage.setItem(GOOGLE_KIND_KEY, kind);
+  } catch {
+    /* si ricade sull'email */
+  }
+}
+function rememberedKind(): "email" | "phone" {
+  try {
+    return sessionStorage.getItem(GOOGLE_KIND_KEY) === "phone" ? "phone" : "email";
+  } catch {
+    return "email";
+  }
+}
+
 interface ContactChangeProps {
   kind: "email" | "phone";
   role: "player" | "gestore";
@@ -24,6 +42,8 @@ interface ContactChangeProps {
   hasPassword: boolean;
   /** Email non ancora verificata: niente valore attuale, solo «Cambia email» sotto il modulo del codice. */
   hideCurrent?: boolean;
+  /** Senza password e con email non verificata: la conferma d'identità passa da Google, nessun codice all'email. */
+  googleConfirm?: boolean;
 }
 
 interface DoneState {
@@ -42,12 +62,17 @@ export function normalizePhone(p: string): string {
 }
 
 /** Cambio di email o telefono dall'account: conferma d'identità, nuovo recapito, codice sul nuovo recapito. */
-export function ContactChange({ kind, role, current, channelLinked, channelsPath, hasPassword, hideCurrent }: ContactChangeProps) {
+export function ContactChange({ kind, role, current, channelLinked, channelsPath, hasPassword, hideCurrent, googleConfirm: googleProp }: ContactChangeProps) {
   const t = useCopy();
   const toast = useToast();
   const qc = useQueryClient();
+  const googleConfirm = !!googleProp && !hasPassword;
+  const baseMode = googleConfirm ? "google" : hasPassword ? "password" : "code";
   const [step, setStep] = useState<Step>("idle");
-  const [mode, setMode] = useState<"password" | "code">(hasPassword ? "password" : "code");
+  const [modeState, setMode] = useState<"password" | "code" | "google">(baseMode);
+  const mode = googleConfirm ? "google" : modeState;
+  const [params, setParams] = useSearchParams();
+  const conferma = params.get("conferma");
   const [password, setPassword] = useState("");
   const [idCode, setIdCode] = useState("");
   const [value, setValue] = useState("");
@@ -90,6 +115,29 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
     input?.focus();
     input?.select();
   }, [error]);
+
+  // ritorno da Google (?conferma=...): il parametro si toglie sempre, il flusso si riapre solo se la modalità google è applicabile
+  useEffect(() => {
+    if (!conferma || rememberedKind() !== kind) return;
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p);
+        n.delete("conferma");
+        return n;
+      },
+      { replace: true },
+    );
+    if (!googleConfirm) return;
+    if (conferma === "ok") {
+      setDone(null);
+      setError(undefined);
+      setStep("contact");
+    } else if (conferma === "altro-account" || conferma === "errore") {
+      setDone(null);
+      setStep("identity");
+      setError(t(conferma === "altro-account" ? "contactChange.err.googleMismatch" : "contactChange.err.googleFailed"));
+    }
+  }, [conferma, kind, googleConfirm, setParams, t]);
 
   const run = useCallback(async (fn: () => Promise<void>) => {
     if (busyRef.current) return;
@@ -158,6 +206,11 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
       if (await sendIdentityCode()) setIdCode("");
     });
 
+  const startGoogle = () => {
+    rememberKind(kind);
+    window.location.assign(apiUrl("/api/auth/google/start?reauth=1"));
+  };
+
   const submitIdentity = (e: FormEvent) => {
     e.preventDefault();
     void run(async () => {
@@ -174,6 +227,7 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
         if (mode === "password") {
           if (s === 409 && c === "no_password") {
             setMode("code");
+            if (googleConfirm) return;
             if (await sendIdentityCode()) setIdCode("");
           } else if (s === 400) setError(t("contactChange.err.password"));
           else if (s === 429) setError(t("contactChange.err.passwordLocked"));
@@ -209,8 +263,8 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
       const c = code_(e);
       if (s === 403) {
         toast(t("contactChange.err.confirmExpired"));
-        setMode(hasPassword ? "password" : "code");
-        if (!hasPassword) await sendIdentityCode();
+        setMode(baseMode);
+        if (baseMode === "code") await sendIdentityCode();
         setStep("identity");
       } else if (s === 429 && c === "cooldown") {
         const secs = retryAfter(e);
@@ -276,8 +330,8 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
           setError(kind === "email" ? t("contactChange.err.emailInUse") : t("gestore.otp.phoneInUse"));
         } else if (s === 403) {
           toast(t("contactChange.err.confirmExpired"));
-          setMode(hasPassword ? "password" : "code");
-          if (!hasPassword) await sendIdentityCode();
+          setMode(baseMode);
+          if (baseMode === "code") await sendIdentityCode();
           setStep("identity");
         } else if (s === 502) toast(t("gestore.otp.sendFailed"));
         else generic(err);
@@ -359,7 +413,19 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
         {titles[step]}
       </h3>
 
-      {step === "identity" && (
+      {step === "identity" && mode === "google" && (
+        <div className={form.form}>
+          {error && (
+            <section className={form.error} role="alert">
+              {error}
+            </section>
+          )}
+          <ActionButton onClick={startGoogle}>{t("contactChange.identity.google")}</ActionButton>
+          {cancelButton}
+        </div>
+      )}
+
+      {step === "identity" && mode !== "google" && (
         <form className={form.form} onSubmit={submitIdentity}>
           {mode === "code" && <p className={form.stepSub}>{t("contactChange.sentTo", { target: current })}</p>}
           {mode === "password" ? (

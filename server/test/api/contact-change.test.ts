@@ -1,12 +1,15 @@
 /** Cambio di telefono e email (Trello #151): conferma d'identita', scollegamento dei canali legati, avvisi. */
 import { hash } from "@node-rs/argon2";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, inArray } from "drizzle-orm";
 import request from "supertest";
-import { afterAll, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { env } from "../../src/config/env";
+import * as notice from "../../src/channels/verify/change-notice";
 import { schema } from "../../src/db/client";
 import { EMAIL_CHANGED_SUBJECT, PHONE_CHANGED_SUBJECT } from "../../src/channels/verify/change-notice";
 import { failNext } from "../fakes/providers";
-import { app, closeDb, db, lastEmail, lastEmailCode, lastPhoneCode, sent } from "./helpers";
+import { app, closeDb, db, lastEmail, lastEmailCode, lastPhoneCode, makeApp, sent } from "./helpers";
 
 afterAll(closeDb);
 
@@ -219,5 +222,204 @@ describe("cambio email", () => {
     expect((await c.agent.post("/api/auth/email/otp/verify").send({ email, code: code === "000000" ? "111111" : "000000" })).status).toBe(400);
     expect((await userOf(c.id)).email).toBe(c.email);
     expect(await links(c.id)).toEqual(["email:active", "telegram:active", "whatsapp:active:primary"]);
+  });
+});
+
+describe("limite sulla password di conferma", () => {
+  it("5 errate: 400, la sesta 429; un altro utente dallo stesso IP non e' bloccato", async () => {
+    const limited = makeApp({ rateLimit: true });
+    const a = await setup();
+    const b = await setup();
+    const login = async (c: Ctx) => {
+      const agent = request.agent(limited);
+      expect((await agent.post("/api/auth/login").send({ email: c.email, password: PASSWORD })).status).toBe(200);
+      return agent;
+    };
+    const ag = await login(a);
+    const bg = await login(b);
+    for (let i = 0; i < 5; i++) expect((await ag.post("/api/auth/reauth/password").send({ password: "sbagliata-123" })).status).toBe(400);
+    const sixth = await ag.post("/api/auth/reauth/password").send({ password: "sbagliata-123" });
+    expect(sixth.status).toBe(429);
+    expect(sixth.body.error).toBe("rate_limited");
+    expect((await bg.post("/api/auth/reauth/password").send({ password: PASSWORD })).status).toBe(200);
+  });
+});
+
+describe("richieste e verifiche dell'OTP del telefono", () => {
+  const openRows = (userId: string) =>
+    db.select().from(schema.verifications).where(and(eq(schema.verifications.userId, userId), eq(schema.verifications.kind, "phone_otp"), isNull(schema.verifications.consumedAt)));
+
+  it("richieste simultanee: resta un solo codice aperto; l'altro numero da' 404", async () => {
+    const c = await setup();
+    await db.update(schema.users).set({ phoneE164: null, phoneVerifiedAt: null }).where(eq(schema.users.id, c.id));
+    const a = newPhone();
+    const b = newPhone();
+    const out = await Promise.all([a, b].map((phone) => c.agent.post("/api/auth/phone/otp/request").send({ phone })));
+    expect(out.map((r) => r.status)).toEqual([200, 200]);
+    const open = await openRows(c.id);
+    expect(open).toHaveLength(1);
+    const [keep, lost] = open[0]!.target === a ? [a, b] : [b, a];
+    expect((await c.agent.post("/api/auth/phone/otp/verify").send({ phone: lost, code: "123456" })).status).toBe(404);
+    expect((await c.agent.post("/api/auth/phone/otp/verify").send({ phone: keep, code: lastPhoneCode(keep) })).status).toBe(200);
+    expect((await userOf(c.id)).phoneE164).toBe(keep);
+  });
+
+  it("codice senza conferma registrata (riga riaperta senza changeConfirmed): 403 reauth_required, numero invariato", async () => {
+    const c = await setup();
+    await confirm(c.agent);
+    const ch = await changePhone(c);
+    await db.update(schema.verifications).set({ meta: { providerRef: "x" } }).where(and(eq(schema.verifications.userId, c.id), eq(schema.verifications.kind, "phone_otp"), isNull(schema.verifications.consumedAt)));
+    const r = await ch.verify();
+    expect(r.status).toBe(403);
+    expect(r.body.error).toBe("reauth_required");
+    expect((await userOf(c.id)).phoneE164).toBe(c.phone);
+    expect(await links(c.id)).toEqual(["email:active", "telegram:active", "whatsapp:active:primary"]);
+  });
+
+  it("conferma scaduta fra richiesta e verifica: il cambio riesce (la conferma vale alla richiesta)", async () => {
+    const c = await setup();
+    await confirm(c.agent);
+    const ch = await changePhone(c);
+    await db.update(schema.sessions).set({ reauthAt: new Date(Date.now() - 30 * 60_000) }).where(eq(schema.sessions.userId, c.id));
+    expect((await ch.verify()).status).toBe(200);
+    expect((await userOf(c.id)).phoneE164).toBe(ch.phone);
+  });
+
+  it("gestore con struttura che verifica da /api/auth/phone/otp/verify: aggiorna il contatto di tutte le strutture", async () => {
+    const g = await setup("gestore");
+    const [st] = await db.insert(schema.structures).values({ name: `Campo ${uniq()}`, status: "draft", managerUserId: g.id, contactPhoneE164: g.phone }).returning();
+    await confirm(g.agent);
+    const ch = await changePhone(g, "/api/auth/phone");
+    expect((await ch.verify()).status).toBe(200);
+    const [after] = await db.select().from(schema.structures).where(eq(schema.structures.id, st!.id));
+    expect(after!.contactPhoneE164).toBe(ch.phone);
+  });
+
+  it("un errore nell'avviso dopo la verifica non la fa fallire", async () => {
+    const c = await setup();
+    await confirm(c.agent);
+    const ch = await changePhone(c);
+    const spy = vi.spyOn(notice, "notifyContactChange").mockRejectedValue(new Error("giu'"));
+    try {
+      expect((await ch.verify()).status).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await userOf(c.id)).phoneE164).toBe(ch.phone);
+  });
+
+  it("l'operazione dell'avviso ha il ruolo vero del gestore", async () => {
+    const g = await setup("gestore");
+    await confirm(g.agent);
+    const ch = await changePhone(g, "/api/gestore/phone");
+    expect((await ch.verify()).status).toBe(200);
+    const ops = await db.select().from(schema.operations).where(eq(schema.operations.userId, g.id));
+    expect(ops.length).toBeGreaterThan(0);
+    expect(ops.every((o) => o.actorRole === "gestore")).toBe(true);
+  });
+});
+
+describe("conferma d'identita' con Google", () => {
+  const CLIENT_ID = "test-client-id";
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const realFetch = globalThis.fetch;
+  const webUrl = (path: string) => `${env.WEB_BASE_URL.replace(/\/$/, "")}${path}`;
+  beforeEach(() => {
+    env.GOOGLE_OAUTH_CLIENT_ID = CLIENT_ID;
+    env.GOOGLE_OAUTH_CLIENT_SECRET = "test-secret";
+  });
+  afterEach(() => {
+    env.GOOGLE_OAUTH_CLIENT_ID = undefined;
+    env.GOOGLE_OAUTH_CLIENT_SECRET = undefined;
+    vi.restoreAllMocks();
+  });
+
+  /** start?reauth=1 + callback con un id_token che porta `claims`. */
+  async function reauthVia(c: Ctx, claims: Record<string, unknown>) {
+    const start = await c.agent.get("/api/auth/google/start?reauth=1");
+    expect(start.status).toBe(302);
+    const state = new URL(start.headers.location!).searchParams.get("state")!;
+    const payload = { iss: "https://accounts.google.com", aud: CLIENT_ID, exp: Math.floor(Date.now() / 1000) + 600, nonce: createHash("sha256").update(state).digest("hex").slice(0, 32), ...claims };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) =>
+      String(input).startsWith("https://oauth2.googleapis.com/token")
+        ? new Response(JSON.stringify({ id_token: `${b64({ alg: "none" })}.${b64(payload)}.sig` }), { status: 200 })
+        : realFetch(input, init),
+    );
+    return { state, res: await c.agent.get(`/api/auth/google/callback?code=x&state=${state}`) };
+  }
+  const reauthAt = async (id: string) => (await db.select().from(schema.sessions).where(eq(schema.sessions.userId, id)))[0]!.reauthAt;
+  /** Solo gli utenti del test: il DB è condiviso con gli altri file. */
+  const counts = async (ids: string[]) => ({
+    methods: (await db.select().from(schema.authMethods).where(inArray(schema.authMethods.userId, ids))).length,
+    sessions: (await db.select().from(schema.sessions).where(inArray(schema.sessions.userId, ids))).length,
+  });
+
+  it("stesso sub: conferma registrata e ?conferma=ok (gestore: pagina sicurezza)", async () => {
+    const c = await setup();
+    const sub = `g${uniq()}`;
+    await db.insert(schema.authMethods).values({ userId: c.id, type: "google", googleSub: sub });
+    expect(await reauthAt(c.id)).toBeNull();
+    const { res } = await reauthVia(c, { sub });
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe(webUrl("/account/verifiche?conferma=ok"));
+    expect(await reauthAt(c.id)).not.toBeNull();
+
+    const g = await setup("gestore");
+    const gsub = `g${uniq()}`;
+    await db.insert(schema.authMethods).values({ userId: g.id, type: "google", googleSub: gsub });
+    expect((await reauthVia(g, { sub: gsub })).res.headers.location).toBe(webUrl("/gestore/account/sicurezza?conferma=ok"));
+  });
+
+  it("sub di un altro utente o sconosciuto: ?conferma=altro-account, niente di nuovo", async () => {
+    const c = await setup();
+    const o = await setup();
+    const osub = `g${uniq()}`;
+    await db.insert(schema.authMethods).values({ userId: o.id, type: "google", googleSub: osub });
+    const before = await counts([c.id, o.id]);
+    const unknownSub = `g${uniq()}`;
+    const email = `${uniq()}@gmail.com`;
+    for (const sub of [osub, unknownSub]) {
+      const { res } = await reauthVia(c, { sub, email, email_verified: true });
+      expect(res.headers.location).toBe(webUrl("/account/verifiche?conferma=altro-account"));
+    }
+    expect(await reauthAt(c.id)).toBeNull();
+    expect(await counts([c.id, o.id])).toEqual(before);
+    expect(await db.select().from(schema.users).where(eq(schema.users.email, email))).toHaveLength(0);
+    expect(await db.select().from(schema.authMethods).where(eq(schema.authMethods.googleSub, unknownSub))).toHaveLength(0);
+  });
+
+  it("claims non validi o token rifiutato: ?conferma=errore", async () => {
+    const c = await setup();
+    const { res } = await reauthVia(c, { sub: `g${uniq()}`, aud: "altro" });
+    expect(res.headers.location).toBe(webUrl("/account/verifiche?conferma=errore"));
+    expect(await reauthAt(c.id)).toBeNull();
+  });
+
+  it("consenso negato (access_denied, state corretto): errore sulla pagina di sicurezza; state diverso: /accedi?error=google_state", async () => {
+    const c = await setup();
+    const start = await c.agent.get("/api/auth/google/start?reauth=1");
+    const state = new URL(start.headers.location!).searchParams.get("state")!;
+    const denied = await c.agent.get(`/api/auth/google/callback?error=access_denied&state=${state}`);
+    expect(denied.headers.location).toBe(webUrl("/account/verifiche?conferma=errore"));
+    await c.agent.get("/api/auth/google/start?reauth=1");
+    const bad = await c.agent.get("/api/auth/google/callback?error=access_denied&state=altro");
+    expect(bad.headers.location).toBe(webUrl("/accedi?error=google_state"));
+  });
+
+  it("start senza sessione: /accedi; callback senza sessione: /accedi", async () => {
+    const anon = request.agent(app);
+    const start = await anon.get("/api/auth/google/start?reauth=1");
+    expect(start.status).toBe(302);
+    expect(start.headers.location).toBe(webUrl("/accedi"));
+    const c = await setup();
+    const { state } = await reauthVia(c, { sub: "x" });
+    // callback con cookie di stato reauth ma senza sessione
+    const c2 = await setup();
+    const s2 = await c2.agent.get("/api/auth/google/start?reauth=1");
+    const st2 = new URL(s2.headers.location!).searchParams.get("state")!;
+    const cookie = String(s2.headers["set-cookie"]).split(";")[0]!;
+    const res = await request(app).get(`/api/auth/google/callback?error=access_denied&state=${st2}`).set("Cookie", cookie);
+    expect(res.headers.location).toBe(webUrl("/accedi"));
+    expect(state).toBeTruthy();
   });
 });

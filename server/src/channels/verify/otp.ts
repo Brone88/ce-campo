@@ -5,10 +5,12 @@
  * Ogni esito e' un oggetto { ok, reason? }; le route scelgono lo status HTTP.
  */
 import { randomInt } from "node:crypto";
-import { and, desc, eq, gt, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
+import type { ActorRole } from "@cecampo/shared";
 import { brand, features } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { audit } from "../../domain/tx";
+import { structureIdsOf } from "../../http/session";
 import { revokeLink } from "../linking/links";
 import { ProviderError } from "../../metering/providers/errors";
 import { sendEmail } from "../../metering/providers/resend";
@@ -18,7 +20,7 @@ import { normalizePhone } from "../phone";
 import { hmacHex, safeEqual } from "../secrets";
 import { env } from "../../config/env";
 
-const { verifications: v, users } = schema;
+const { verifications: v, users, structures } = schema;
 
 export const OTP_TTL_MS = 10 * 60_000;
 export const OTP_COOLDOWN_MS = 60_000;
@@ -28,9 +30,9 @@ export type OtpRequestResult =
   | { ok: true; expiresAt: Date }
   | { ok: false; reason: "invalid_target" | "cooldown" | "phone_in_use" | "send_failed"; retryAfterSeconds?: number };
 /** `changed`: c'era un recapito verificato diverso dal nuovo (scollega il canale legato); `previous`: vecchia email (solo per l'email); `unlinked`: il canale legato era attivo ed e' stato scollegato. */
-export type OtpVerifyResult = { ok: true; changed: boolean; previous: string | null; unlinked: boolean } | { ok: false; reason: "invalid_code" | "expired" | "locked" | "not_found" | "email_in_use" | "phone_in_use" | "send_failed" };
+export type OtpVerifyResult = { ok: true; changed: boolean; previous: string | null; unlinked: boolean } | { ok: false; reason: "invalid_code" | "expired" | "locked" | "not_found" | "email_in_use" | "phone_in_use" | "send_failed" | "reauth_required" };
 type Kind = "email_otp" | "phone_otp" | "reauth_otp";
-type RowResult = { ok: true } | { ok: false; reason: Extract<OtpVerifyResult, { ok: false }>["reason"] };
+type RowResult = { ok: true; row: typeof v.$inferSelect } | { ok: false; reason: Extract<OtpVerifyResult, { ok: false }>["reason"] };
 
 const generateCode = () => randomInt(0, 1_000_000).toString().padStart(6, "0");
 const hashCode = (userId: string, kind: string, target: string, code: string) =>
@@ -47,12 +49,25 @@ async function cooldownLeft(userId: string, kind: Kind, target: string): Promise
   return Math.max(0, OTP_COOLDOWN_MS - (Date.now() - last.at.getTime()));
 }
 
-/** Un nuovo invio (o un cambio di indirizzo) invalida i codici precedenti dello stesso scopo. */
-async function invalidatePrevious(userId: string, kind: Kind) {
-  await db
-    .update(v)
-    .set({ consumedAt: new Date(), meta: { invalidated: true } })
-    .where(and(eq(v.userId, userId), eq(v.kind, kind), isNull(v.consumedAt)));
+/** Ruolo dell'utente per l'operazione di consumo (i ruoli utente sono un sottoinsieme di ActorRole). */
+async function roleOf(userId: string): Promise<ActorRole> {
+  const [u] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId));
+  return u?.role ?? "player";
+}
+
+/**
+ * Un nuovo invio (o un cambio di indirizzo) invalida i codici precedenti dello stesso scopo. Invalidazione e
+ * inserimento stanno in una transazione con la riga utente bloccata: due richieste simultanee non lasciano due codici aperti.
+ */
+async function storeCode(userId: string, kind: Kind, values: Omit<typeof v.$inferInsert, "userId" | "kind">) {
+  await db.transaction(async (tx) => {
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+    await tx
+      .update(v)
+      .set({ consumedAt: new Date(), meta: { invalidated: true } })
+      .where(and(eq(v.userId, userId), eq(v.kind, kind), isNull(v.consumedAt)));
+    await tx.insert(v).values({ ...values, userId, kind });
+  });
 }
 
 async function verifyRow(
@@ -86,7 +101,7 @@ async function verifyRow(
   }
   if (!valid) return { ok: false, reason: "invalid_code" };
   const done = await db.update(v).set({ consumedAt: new Date() }).where(and(eq(v.id, row.id), isNull(v.consumedAt))).returning({ id: v.id });
-  return done.length ? { ok: true } : { ok: false, reason: "invalid_code" };
+  return done.length ? { ok: true, row } : { ok: false, reason: "invalid_code" };
 }
 
 /* ───────────────────────── Email ───────────────────────── */
@@ -99,7 +114,8 @@ async function requestEmailCode(userId: string, kind: "email_otp" | "reauth_otp"
   const left = await cooldownLeft(userId, kind, email);
   if (left > 0) return { ok: false, reason: "cooldown", retryAfterSeconds: Math.ceil(left / 1000) };
 
-  return inShortOperation({ type: "verification", userId, actorRole: "player", channel: "email" }, async () => {
+  const actorRole = await roleOf(userId);
+  return inShortOperation({ type: "verification", userId, actorRole, channel: "email" }, async () => {
     const code = generateCode();
     const expiresAt = new Date(Date.now() + OTP_TTL_MS);
     try {
@@ -112,10 +128,7 @@ async function requestEmailCode(userId: string, kind: "email_otp" | "reauth_otp"
       console.error("[otp] email send failed:", (e as Error).message);
       return { ok: false as const, reason: "send_failed" as const };
     }
-    await invalidatePrevious(userId, kind);
-    await db.insert(v).values({
-      userId,
-      kind,
+    await storeCode(userId, kind, {
       target: email,
       codeHash: hashCode(userId, kind, email, code),
       maxAttempts: OTP_MAX_ATTEMPTS,
@@ -181,7 +194,7 @@ export async function verifyEmailOtp(userId: string, emailRaw: string, code: str
 
 /* ───────────────────────── Telefono ───────────────────────── */
 
-export async function requestPhoneOtp(userId: string, phoneRaw: string): Promise<OtpRequestResult> {
+export async function requestPhoneOtp(userId: string, phoneRaw: string, changeConfirmed = false): Promise<OtpRequestResult> {
   const phone = normalizePhone(phoneRaw);
   if (!phone) return { ok: false, reason: "invalid_target" };
   // Numero gia' verificato su un altro account: rifiuto senza dire quale.
@@ -194,7 +207,8 @@ export async function requestPhoneOtp(userId: string, phoneRaw: string): Promise
   const left = await cooldownLeft(userId, "phone_otp", phone);
   if (left > 0) return { ok: false, reason: "cooldown", retryAfterSeconds: Math.ceil(left / 1000) };
 
-  return inShortOperation({ type: "verification", userId, actorRole: "player", channel: "system" }, async () => {
+  const actorRole = await roleOf(userId);
+  return inShortOperation({ type: "verification", userId, actorRole, channel: "system" }, async () => {
     const expiresAt = new Date(Date.now() + OTP_TTL_MS);
     let providerRef: string;
     try {
@@ -203,16 +217,13 @@ export async function requestPhoneOtp(userId: string, phoneRaw: string): Promise
       console.error("[otp] phone send failed:", (e as Error).message);
       return { ok: false as const, reason: "send_failed" as const, retryable: e instanceof ProviderError && e.retryable };
     }
-    await invalidatePrevious(userId, "phone_otp");
-    await db.insert(v).values({
-      userId,
-      kind: "phone_otp",
+    await storeCode(userId, "phone_otp", {
       target: phone,
       maxAttempts: OTP_MAX_ATTEMPTS,
       expiresAt,
       lastSentAt: new Date(),
       method: "telnyx_verify",
-      meta: { providerRef },
+      meta: { providerRef, changeConfirmed },
     });
     return { ok: true as const, expiresAt };
   }, (r) => r.ok);
@@ -251,8 +262,15 @@ export async function verifyPhoneOtp(userId: string, phoneRaw: string, code: str
       .limit(1);
     if (taken) return { ok: false as const, reason: "phone_in_use" as const };
     const changed = u.phoneVerifiedAt !== null && u.phoneE164 !== null && u.phoneE164 !== phone;
+    // il cambio di un numero verificato vale solo se la richiesta del codice era stata fatta con la conferma d'identita'
+    if (changed && (r.row.meta as { changeConfirmed?: boolean } | null)?.changeConfirmed !== true) return { ok: false as const, reason: "reauth_required" as const };
     let unlinked = false;
     await tx.update(users).set({ phoneE164: phone, phoneVerifiedAt: new Date() }).where(eq(users.id, userId));
+    // il telefono del gestore e' il contatto di tutte le sue strutture
+    if (u.role === "gestore") {
+      const ids = await structureIdsOf(userId, tx);
+      if (ids.length) await tx.update(structures).set({ contactPhoneE164: phone, updatedAt: new Date() }).where(inArray(structures.id, ids));
+    }
     if (changed) {
       unlinked = await revokeLink(userId, "whatsapp", tx);
       await audit(tx, { type: "account.phone_changed", entityType: "user", entityId: userId, actorUserId: userId, actorRole: u.role, payload: { unlinked: unlinked ? ["whatsapp"] : [] } });

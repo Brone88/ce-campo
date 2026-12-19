@@ -1,4 +1,5 @@
 /** Avviso di cambio recapito: best-effort, non fa mai fallire il cambio. Mostra il nuovo recapito solo mascherato. */
+import type { ActorRole } from "@cecampo/shared";
 import { eq } from "drizzle-orm";
 import { brand, env } from "../../config/env";
 import { db, schema } from "../../db/client";
@@ -43,7 +44,7 @@ export async function notifyContactChange(a: {
   previousEmail: string | null;
   newValue: string;
   unlinked: boolean;
-  role: string;
+  role: ActorRole;
 }): Promise<void> {
   try {
     let to: string | null = null;
@@ -55,7 +56,7 @@ export async function notifyContactChange(a: {
     if (!to) return;
     const subject = a.kind === "email" ? EMAIL_CHANGED_SUBJECT : PHONE_CHANGED_SUBJECT;
     const html = a.kind === "email" ? emailChangedBody(a.newValue, a.unlinked) : phoneChangedBody(a.newValue, a.unlinked, a.role);
-    await inShortOperation({ type: "verification", userId: a.userId, actorRole: "player", channel: "email" }, async () => {
+    await inShortOperation({ type: "verification", userId: a.userId, actorRole: a.role, channel: "email" }, async () => {
       await sendEmail({ to: to!, subject, html });
     });
   } catch (e) {
