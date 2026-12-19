@@ -17,7 +17,7 @@ import {
 } from "@cecampo/shared";
 import { brand, env } from "../../config/env";
 import { db, schema } from "../../db/client";
-import { createTelegramLinkRequest, createWhatsAppLinkRequest, findActiveLink, insertActiveLink, setPrimaryLink, LinkError } from "../../channels/linking";
+import { createTelegramLinkRequest, createWhatsAppLinkRequest, ensureEmailLink, findActiveLink, setPrimaryLink, LinkError } from "../../channels/linking";
 import { sendEmail } from "../../metering/providers/resend";
 import { resolvePreferredChannel } from "../../domain/channels";
 import { completeAccountDeletion, deleteUserAccount, type DeletedAccount } from "../../domain/account";
@@ -568,7 +568,7 @@ export function adminStructuresRouter(opts: AppOptions): Router {
       } else if (channel === "email") {
         const [mu] = await db.select().from(users).where(eq(users.id, managerId));
         if (!mu?.emailVerifiedAt) throw adminError(409, "email_not_verified", "L'email del gestore non è verificata.");
-        if (!(await findActiveLink(managerId, "email"))) await insertActiveLink(db, { userId: managerId, provider: "email", externalUserId: mu.email });
+        if (!(await ensureEmailLink(managerId, mu.email))) throw adminError(409, "email_in_use", "Questa email è già collegata a un altro account.");
         res.status(201).json({ channel, linked: true });
       } else throw adminError(404, "unknown_channel");
     } catch (e) {

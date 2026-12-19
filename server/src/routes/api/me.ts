@@ -8,10 +8,10 @@ import {
   confirmTelegramLink,
   createTelegramLinkRequest,
   createWhatsAppLinkRequest,
+  ensureEmailLink,
   findActiveLink,
   getTelegramLinkRequest,
   getWhatsAppLinkStatus,
-  insertActiveLink,
   LinkError,
   revokeLink,
   setPrimaryLink,
@@ -205,7 +205,7 @@ export function meRouter(opts: AppOptions): Router {
     const userId = requireUserId(req);
     const [u] = await db.select().from(users).where(eq(users.id, userId));
     if (!u?.emailVerifiedAt) throw httpError(409, "email_not_verified");
-    if (!(await findActiveLink(userId, "email"))) await insertActiveLink(db, { userId, provider: "email", externalUserId: u.email });
+    if (!(await ensureEmailLink(userId, u.email))) throw httpError(409, "email_in_use");
     res.status(201).json(await buildChannels(userId));
   });
 

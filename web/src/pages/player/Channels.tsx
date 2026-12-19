@@ -4,7 +4,7 @@ import type { PrimaryChannel } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
-import { api } from "../../core/api";
+import { api, ApiError } from "../../core/api";
 import { BackLink } from "../../components/BackLink/BackLink";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
@@ -137,7 +137,7 @@ export function Channels() {
   const linkEmail = useMutation({
     mutationFn: () => api.me.linkEmail(),
     onSuccess: (r) => qc.setQueryData(CHANNELS_KEY, r),
-    onError: () => toast(t("err.generic")),
+    onError: (e) => toast(t(e instanceof ApiError && e.code === "email_in_use" ? "contactChange.err.emailInUse" : "err.generic")),
   });
 
   const label = { whatsapp: t("account.whatsapp"), telegram: t("account.telegram"), email: t("account.email") } as const;

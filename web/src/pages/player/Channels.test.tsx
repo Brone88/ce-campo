@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -37,6 +37,7 @@ function stubFetch(email: Email) {
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/api/me")) return new Response(JSON.stringify(me), { status: 200 });
+      if (url.endsWith("/channels/email/link")) return new Response(JSON.stringify({ error: "email_in_use" }), { status: 409 });
       if (url.includes("/api/me/channels")) return new Response(JSON.stringify(body), { status: 200 });
       return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
     }),
@@ -76,6 +77,13 @@ describe("canali del giocatore: email", () => {
     const link = card.querySelector("a");
     expect(link).toHaveTextContent("Verifica la tua email");
     expect(link).toHaveAttribute("href", "/account/verifiche");
+  });
+
+  test("«Collega Email» con indirizzo di un altro account: errore chiaro", async () => {
+    stubFetch({ linked: false, available: true, isPrimary: false });
+    renderChannels();
+    fireEvent.click(await screen.findByRole("button", { name: "Collega Email" }));
+    expect(await screen.findByText("Questa email è già collegata a un altro account.")).toBeInTheDocument();
   });
 
   test("email collegata, non principale: «Collegato» e «Usa come principale»", async () => {

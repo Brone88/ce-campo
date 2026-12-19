@@ -499,6 +499,32 @@ describe("conferma d'identita' con Google", () => {
   });
 });
 
+describe("collegamento a mano del canale email", () => {
+  for (const role of ["player", "gestore"] as const) {
+    it(`${role}: senza altri canali collega l'email ma non la rende principale`, async () => {
+      const c = await setup(role);
+      await db.delete(schema.channelLinks).where(eq(schema.channelLinks.userId, c.id));
+      expect((await c.agent.post("/api/me/channels/email/link")).status).toBe(201);
+      expect(await links(c.id)).toEqual(["email:active"]);
+      // ripetuto: nessun doppione
+      expect((await c.agent.post("/api/me/channels/email/link")).status).toBe(201);
+      expect(await links(c.id)).toEqual(["email:active"]);
+    });
+  }
+
+  it("indirizzo gia' canale attivo di un altro utente: 409 email_in_use, anche scegliendolo come principale", async () => {
+    const c = await setup();
+    const other = await setup();
+    await db.delete(schema.channelLinks).where(eq(schema.channelLinks.userId, c.id));
+    await db.update(schema.channelLinks).set({ externalUserId: c.email, chatId: c.email }).where(and(eq(schema.channelLinks.userId, other.id), eq(schema.channelLinks.provider, "email")));
+    const link = await c.agent.post("/api/me/channels/email/link");
+    expect([link.status, link.body.error]).toEqual([409, "email_in_use"]);
+    const primary = await c.agent.put("/api/me/channels/primary").send({ provider: "email" });
+    expect([primary.status, primary.body.error]).toEqual([409, "email_in_use"]);
+    expect(await links(c.id)).toEqual([]);
+  });
+});
+
 describe("migrazione 0044: canale email per chi ha l'email verificata", () => {
   const sqlText = readFileSync(new URL("../../src/db/migrations/0044_email_channel_backfill.sql", import.meta.url), "utf8");
   class Rollback extends Error {}

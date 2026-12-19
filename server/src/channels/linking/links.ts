@@ -72,6 +72,11 @@ export async function linkVerifiedEmail(tx: Tx, userId: string, email: string): 
   return true;
 }
 
+/** Collegamento a mano dell'email verificata, mai principale. False se l'indirizzo e' gia' il canale attivo di un altro utente. */
+export async function ensureEmailLink(userId: string, email: string): Promise<boolean> {
+  return defaultDb.transaction(async (tx) => (await linkVerifiedEmail(tx, userId, email)) || Boolean(await findActiveLink(userId, "email", tx)));
+}
+
 /**
  * Revoca il link; se era primario il primo canale attivo rimasto diventa primario (docs/02 §4).
  * Con `outer` lavora nella transazione del chiamante. Le richieste di collegamento pendenti si annullano comunque.

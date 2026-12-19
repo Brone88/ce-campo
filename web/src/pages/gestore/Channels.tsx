@@ -6,7 +6,7 @@ import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { useToast } from "../../components/Toast/Toast";
-import { api } from "../../core/api";
+import { api, ApiError } from "../../core/api";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
 import { GestoreFrame } from "../frames";
@@ -182,7 +182,7 @@ export function GestoreChannels() {
   const linkEmail = useMutation({
     mutationFn: () => api.me.linkEmail(),
     onSuccess: refresh,
-    onError: () => toast(t("err.generic")),
+    onError: (e) => toast(t(e instanceof ApiError && e.code === "email_in_use" ? "contactChange.err.emailInUse" : "err.generic")),
   });
   const link = t("gestore.channels.collega-e-verifica");
 

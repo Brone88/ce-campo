@@ -3,7 +3,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { resolvePreferredChannel } from "../domain/channels";
 import { planIncludesWhatsApp } from "../domain/plans";
-import { findActiveLink, insertActiveLink, setPrimaryLink } from "../channels/linking";
+import { ensureEmailLink, findActiveLink, setPrimaryLink } from "../channels/linking";
 import { httpError } from "./util";
 import { structureIdsOf } from "./session";
 
@@ -112,7 +112,7 @@ export async function setPrimaryChannel(userId: string, provider: "telegram" | "
   if (provider === "whatsapp" && u.role === "player" && !planIncludesWhatsApp(u.playerPlan)) throw httpError(403, "plan_required");
   if (provider === "email" && !(await findActiveLink(userId, "email"))) {
     if (!u.emailVerifiedAt) throw httpError(409, "email_not_verified");
-    await insertActiveLink(db, { userId, provider: "email", externalUserId: u.email });
+    if (!(await ensureEmailLink(userId, u.email))) throw httpError(409, "email_in_use");
   }
   if (!(await setPrimaryLink(userId, provider))) throw httpError(409, "channel_not_linked");
 }
