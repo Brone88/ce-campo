@@ -17,6 +17,7 @@ export const app = {
   "chat.thinking": "{agentName} sta scrivendo", // TODO(copy:app) — i puntini animati li aggiunge LoadingDots
   "dictation.recording": "Sto ascoltando… tocca di nuovo il microfono per terminare.", // TODO(copy:app)
   "dictation.transcribing": "Sto trascrivendo…", // TODO(copy:app)
+  "dictation.listening": "In ascolto…", // TODO(copy:app) — segnaposto del campo mentre si registra
   "dictation.denied": "Microfono non disponibile. Controlla i permessi del browser.", // TODO(copy:app)
   "dictation.unsupported": "La dettatura non è supportata da questo browser.", // TODO(copy:app)
   "dictation.failed": "Trascrizione non riuscita. Riprova.", // TODO(copy:app)

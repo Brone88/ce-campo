@@ -17,7 +17,7 @@ Con la manutenzione del ruolo accesa, al posto di ogni route protetta del ruolo 
 
 ## UC 02 · Giocatore · Richiesta in chat e voce
 
-- **Route PWA:** /prenota chat + dettatura
+- **Route PWA:** /prenota chat + dettatura (pulsante microfono accanto all'invio nel composer, anche nelle chat del gestore; tornata il 2026-12-19, Trello #158, vedi F9 in `00-decisioni.md`)
 - **Regola:** 01 §2.2
 - **Backend:** POST /api/chat, POST /api/chat/transcribe
 - **Pratica fissata (D54, #125):** sotto l'intestazione e il menu «Chat / Calendario», fuori dall'area che scorre, la

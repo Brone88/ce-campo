@@ -15,14 +15,17 @@ import {
   Eye,
   EyeOff,
   Info,
+  LoaderCircle,
   LogOut,
   MapPin,
   MessageCircle,
+  Mic,
   Pencil,
   Plus,
   Send,
   Settings,
   Star,
+  Square,
   SquareCheck,
   UserRound,
   X,
@@ -58,7 +61,10 @@ export type IconName =
   | "logout"
   | "eye"
   | "eye-off"
-  | "play";
+  | "play"
+  | "mic"
+  | "stop"
+  | "loader";
 
 const ICONS: Record<IconName, LucideIcon> = {
   plus: Plus,
@@ -89,13 +95,16 @@ const ICONS: Record<IconName, LucideIcon> = {
   logout: LogOut,
   eye: Eye,
   "eye-off": EyeOff,
+  mic: Mic,
+  stop: Square,
+  loader: LoaderCircle,
 };
 
 /** Stroke in unità viewBox (24): box × 1,5 / 24; solo invio e matita sono a 1,7. */
 const STROKE: Partial<Record<IconName, number>> = { send: 1.7, edit: 1.7 };
 
-/** Icone piene: il radio scelto è lo stesso cerchio del vuoto, riempito (● / ○). */
-const FILLED: ReadonlySet<IconName> = new Set<IconName>(["radio-on", "star"]);
+/** Icone piene: il radio scelto è lo stesso cerchio del vuoto, riempito (● / ○); «ferma» è un quadrato pieno. */
+const FILLED: ReadonlySet<IconName> = new Set<IconName>(["radio-on", "star", "stop"]);
 
 /** Icona decorativa: la larghezza viene dal contesto, l'altezza da aspect-ratio. Colore = currentColor. */
 export function Icon({ name }: { name: IconName }) {

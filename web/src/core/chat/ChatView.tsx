@@ -65,7 +65,7 @@ function GestoreComposer({ variant, placeholder, onSubmit }: ComposerProps) {
     if (shared) shared.current = "";
     onSubmit(text);
   };
-  return <Composer variant={variant} onSubmit={submit} placeholder={placeholder} {...draft} />;
+  return <Composer variant={variant} onSubmit={submit} placeholder={placeholder} dictation="gestore" {...draft} />;
 }
 
 export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, bell, tabs, notice, noticeState, intro, pageReady = true, resolveNav }: ChatViewProps) {
@@ -142,7 +142,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
       notice={ready ? notice : undefined}
       noticeState={noticeState}
       pinned={practices.length > 0 ? <PinnedBars practices={practices} /> : undefined}
-      composer={variant === "gestore" ? <GestoreComposer variant={composerVariant} onSubmit={send} placeholder={composerPlaceholder} /> : <Composer variant={composerVariant} onSubmit={send} placeholder={composerPlaceholder} />}
+      composer={variant === "gestore" ? <GestoreComposer variant={composerVariant} onSubmit={send} placeholder={composerPlaceholder} /> : <Composer variant={composerVariant} onSubmit={send} placeholder={composerPlaceholder} dictation="player" />}
       nav={<BottomNav variant={variant} />}
       shell={variant === "gestore" ? "gestore" : undefined}
     >

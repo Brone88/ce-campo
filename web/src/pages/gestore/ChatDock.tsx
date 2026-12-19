@@ -42,7 +42,7 @@ export function ChatDock() {
       <div ref={body} className={screenStyles.content}>
         <ChatThread chat={chat} intro={<GestoreEmptyState visible={ready && empty} level={3} />} />
       </div>
-      <Composer onSubmit={(text) => { if (shared) shared.current = ""; send(text); }} placeholder={t("gestore.home.comunica-una-variazione")} {...draft} />
+      <Composer onSubmit={(text) => { if (shared) shared.current = ""; send(text); }} placeholder={t("gestore.home.comunica-una-variazione")} dictation="gestore" {...draft} />
     </aside>
   );
 }

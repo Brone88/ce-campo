@@ -107,6 +107,122 @@ describe("dettatura: registrazione", () => {
   });
 });
 
+/** Microfono finto con la risposta al permesso in mano al test. */
+function deferredMic() {
+  const stopTrack = vi.fn();
+  let grant!: () => void;
+  let deny!: () => void;
+  const getUserMedia = vi.fn(
+    () =>
+      new Promise((resolve, reject) => {
+        grant = () => resolve({ getTracks: () => [{ stop: stopTrack }] });
+        deny = () => reject(new DOMException("no", "NotAllowedError"));
+      }),
+  );
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  return { stopTrack, getUserMedia, grant: () => grant(), deny: () => deny() };
+}
+
+describe("dettatura: microfono rilasciato senza inviare audio (Trello #158)", () => {
+  const ok = () => new Response(JSON.stringify({ transcript }), { status: 200 });
+
+  test("due tocchi mentre il browser chiede il permesso: una sola registrazione", async () => {
+    const mic = deferredMic();
+    const { result } = setup(ok);
+    act(() => result.current.toggle());
+    act(() => result.current.toggle());
+    act(() => result.current.start());
+    expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
+    await act(async () => mic.grant());
+    await waitFor(() => expect(result.current.state).toBe("recording"));
+    expect(FakeRecorder.created).toHaveLength(1);
+  });
+
+  test("permesso concesso dopo lo smontaggio: il microfono si rilascia e non si registra", async () => {
+    const mic = deferredMic();
+    const { result, unmount, fetchMock, onError } = setup(ok);
+    act(() => result.current.start());
+    unmount();
+    await act(async () => mic.grant());
+    expect(mic.stopTrack).toHaveBeenCalledTimes(1);
+    expect(FakeRecorder.created).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  test("permesso negato dopo lo smontaggio: nessun errore mostrato", async () => {
+    const mic = deferredMic();
+    const { result, unmount, onError } = setup(ok);
+    act(() => result.current.start());
+    unmount();
+    await act(async () => mic.deny());
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  test("annullata mentre il browser chiede il permesso: il microfono si rilascia e si può ripartire", async () => {
+    const mic = deferredMic();
+    const { result } = setup(ok);
+    act(() => result.current.start());
+    act(() => result.current.cancel());
+    await act(async () => mic.grant());
+    expect(mic.stopTrack).toHaveBeenCalledTimes(1);
+    expect(FakeRecorder.created).toHaveLength(0);
+    expect(result.current.state).toBe("idle");
+    act(() => result.current.start());
+    expect(mic.getUserMedia).toHaveBeenCalledTimes(2);
+  });
+
+  test("annullata mentre registra: registrazione chiusa, microfono rilasciato, niente audio al server", async () => {
+    const mic = deferredMic();
+    const { result, fetchMock, onTranscript, onError } = setup(ok);
+    act(() => result.current.start());
+    await act(async () => mic.grant());
+    await waitFor(() => expect(result.current.state).toBe("recording"));
+    act(() => result.current.cancel());
+    expect(result.current.state).toBe("idle");
+    expect(FakeRecorder.created[0]!.state).toBe("inactive");
+    expect(mic.stopTrack).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  test("smontata mentre registra: come sopra, e il timer dei 2 minuti non invia più niente", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const mic = deferredMic();
+    const { result, unmount, fetchMock } = setup(ok);
+    act(() => result.current.start());
+    await act(async () => mic.grant());
+    await waitFor(() => expect(result.current.state).toBe("recording"));
+    unmount();
+    expect(FakeRecorder.created[0]!.state).toBe("inactive");
+    expect(mic.stopTrack).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DICTATION_MAX_MS + 1000);
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("smontata mentre trascrive: la risposta non arriva più a nessuno", async () => {
+    let answer!: (r: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)));
+    vi.stubGlobal("fetch", fetchMock);
+    const onTranscript = vi.fn();
+    const onError = vi.fn();
+    const { result, unmount } = renderHook(() => useDictation({ onTranscript, onError }));
+    await record(result);
+    act(() => result.current.stop());
+    await waitFor(() => expect(result.current.state).toBe("transcribing"));
+    // in trascrizione un altro tocco non fa niente
+    act(() => result.current.toggle());
+    expect(FakeRecorder.created).toHaveLength(1);
+    unmount();
+    await act(async () => answer(ok()));
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+});
+
 describe("dettatura: rifiuti del server (Trello #155)", () => {
   test.each([
     [429, "transcription_limit", undefined, "dictation.limit"],

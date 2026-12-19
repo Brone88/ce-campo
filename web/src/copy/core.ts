@@ -24,6 +24,8 @@ export const core = {
   "composer.placeholder": "Scrivi {alAgent}…",
   "composer.placeholderInfo": "Chiedi informazioni {alAgent}…",
   "composer.sendLabel": "Scrivi {alAgent}", // etichetta accessibile del pulsante di invio
+  "composer.mic": "Detta {alAgent}", // etichetta accessibile del pulsante microfono (Trello #158)
+  "composer.micStop": "Ferma la dettatura", // lo stesso pulsante mentre registra
 
   // Modalità prenotazione (UC03, UC29)
   "mode.title": "Come vuoi prenotare?",
