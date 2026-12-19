@@ -1,0 +1,2 @@
+# Script eseguiti in container Linux: con CRLF non partono (spid-express-app in crash-loop).
+*.sh text eol=lf
