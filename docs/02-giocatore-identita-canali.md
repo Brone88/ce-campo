@@ -266,6 +266,7 @@ Regole:
   vale il principale. Gli avvisi di piano vanno sempre sul principale.
 - **Stato della ricerca su Telegram (D70).** Per una ricerca avviata dalla chat Telegram il server manda, dopo la risposta
   dell'agente, un solo messaggio con una riga per struttura e lo modifica sul posto a ogni cambio, fino alla chiusura.
+  Un primo invio non riuscito per un errore temporaneo si ritenta finché c'è una struttura in attesa.
   WhatsApp e PWA non lo hanno; gli avvisi di D66 restano com'erano.
 - Un canale è selezionabile come principale **solo se è collegato**. Prima compare l'azione di collegamento.
 - Il canale email si collega da solo, non principale, quando l'email diventa verificata (D69). Prima la card dice

@@ -431,7 +431,7 @@ export const searches = pgTable(
     effectiveFirstChoiceStructureId: uuid("effective_first_choice_structure_id").references(() => structures.id),
     /** Quando le chat sono state ripulite all'orario della partita (migrazione 0016); null = non ancora. */
     sessionCleanedAt: ts("session_cleaned_at"),
-    /** Messaggio di stato su Telegram (D70): «chatId:messageId»; null = nessun messaggio vivo. */
+    /** Messaggio di stato su Telegram (D70): «chatId:messageId»; «chatId:0» = ancora da inviare, null = nessun messaggio vivo. */
     telegramStatusRef: text("telegram_status_ref"),
     /** Ultimo testo inviato nel messaggio di stato (per non richiamare Telegram a testo invariato). */
     telegramStatusText: text("telegram_status_text"),

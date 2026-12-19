@@ -152,9 +152,15 @@ describe.skipIf(!hasDb)("messaggio di stato della ricerca su Telegram", () => {
   const sends = (chatId: string) => sent.telegram.filter((m) => m.chatId === chatId);
   const poke = (userId: string, searchId: string) => bus.publish({ type: "search.updated", userId, searchId });
 
+  /** Chiede il messaggio e aspetta che la coda l'abbia inviato (o che non ce ne sia uno da inviare). */
+  const started = async (searchId: string, chatId: string) => {
+    await startSearchStatus(searchId, chatId);
+    await vi.waitFor(async () => expect((await row(searchId)).telegramStatusRef ?? "").not.toMatch(/:0$/));
+  };
+
   it("crea un solo messaggio con una riga per struttura e salva riferimento e testo", async () => {
     const { sr, chatId, structs } = await setup({ n: 2 });
-    await startSearchStatus(sr.id, chatId);
+    await started(sr.id, chatId);
     const msgs = sends(chatId);
     expect(msgs).toHaveLength(1);
     expect(msgs[0]!.text).toContain("🔎 Ricerca in corso");
@@ -163,13 +169,13 @@ describe.skipIf(!hasDb)("messaggio di stato della ricerca su Telegram", () => {
     expect(r.telegramStatusRef).toMatch(new RegExp(`^${chatId}:\\d+$`));
     expect(r.telegramStatusText).toBe(msgs[0]!.text);
     // una seconda chiamata non crea un altro messaggio
-    await startSearchStatus(sr.id, chatId);
+    await started(sr.id, chatId);
     expect(sends(chatId)).toHaveLength(1);
   });
 
   it("a ogni cambio modifica il messaggio sul posto; piu cambi ravvicinati fanno una sola modifica", async () => {
     const { sr, chatId, structs, fields, start, p } = await setup({ n: 2 });
-    await startSearchStatus(sr.id, chatId);
+    await started(sr.id, chatId);
     await answer(structs[0]!, fields[0]!.id, start, "no");
     poke(p.id, sr.id);
     poke(p.id, sr.id);
@@ -185,7 +191,7 @@ describe.skipIf(!hasDb)("messaggio di stato della ricerca su Telegram", () => {
 
   it("a testo invariato non chiama Telegram", async () => {
     const { sr, chatId, p } = await setup();
-    await startSearchStatus(sr.id, chatId);
+    await started(sr.id, chatId);
     poke(p.id, sr.id);
     await new Promise((r) => setTimeout(r, 200));
     expect(edits(chatId)).toHaveLength(0);
@@ -194,7 +200,7 @@ describe.skipIf(!hasDb)("messaggio di stato della ricerca su Telegram", () => {
   it("una ricerca nata da PWA o WhatsApp non ha messaggio di stato", async () => {
     for (const origin of ["pwa", "whatsapp"] as const) {
       const { sr, chatId, p } = await setup({ origin });
-      await startSearchStatus(sr.id, chatId);
+      await started(sr.id, chatId);
       poke(p.id, sr.id);
       await new Promise((r) => setTimeout(r, 120));
       expect(sends(chatId)).toHaveLength(0);
@@ -210,19 +216,56 @@ describe.skipIf(!hasDb)("messaggio di stato della ricerca su Telegram", () => {
     expect((await row(sr.id)).telegramStatusRef).toBeNull();
   });
 
+  it("primo invio fallito con errore ritentabile: viene ritentato, un solo messaggio", async () => {
+    const { sr, chatId } = await setup();
+    failNext.telegram = new ProviderError("Telegram sendMessage network error", "telegram", true);
+    await started(sr.id, chatId);
+    expect(failNext.telegram).toBeUndefined();
+    expect(sends(chatId)).toHaveLength(1);
+    const r = await row(sr.id);
+    expect(r.telegramStatusRef).toMatch(new RegExp(`^${chatId}:\\d+$`));
+    expect(r.telegramStatusText).toBe(sends(chatId)[0]!.text);
+  });
+
+  it("primo invio fallito con errore definitivo o non del provider: non si ritenta", async () => {
+    for (const err of [new ProviderError("Telegram sendMessage 403: bot was blocked by the user", "telegram", false, "403"), new Error("consumo non registrato")]) {
+      const { sr, chatId, p } = await setup();
+      failNext.telegram = err;
+      await started(sr.id, chatId);
+      poke(p.id, sr.id);
+      await new Promise((r) => setTimeout(r, 150));
+      expect(sends(chatId)).toHaveLength(0);
+      expect((await row(sr.id)).telegramStatusRef).toBeNull();
+    }
+  });
+
+  it("messaggio mai inviato: il riallineamento lo invia a ricerca in corso, non a ricerca chiusa", async () => {
+    const open = await setup();
+    const closed = await setup({ auto: true });
+    teardownSearchStatus();
+    for (const s of [open, closed]) await db.update(schema.searches).set({ telegramStatusRef: `${s.chatId}:0` }).where(eq(schema.searches.id, s.sr.id));
+    await answer(closed.structs[0]!, closed.fields[0]!.id, closed.start, "yes");
+    setupSearchStatus({ force: true, groupMs: 40, retryMs: [10, 10, 10] });
+    await searchStatusRealigned();
+    expect(sends(open.chatId).filter((m) => m.text.startsWith("🔎"))).toHaveLength(1);
+    expect((await row(open.sr.id)).telegramStatusRef).not.toMatch(/:0$/);
+    expect((await row(closed.sr.id)).telegramStatusRef).toBeNull();
+    expect(sends(closed.chatId).filter((m) => /Ricerca in corso|Prenotazione effettuata/.test(m.text))).toHaveLength(0);
+  });
+
   it("errore ritentabile: la modifica viene ritentata", async () => {
     const { sr, chatId, structs, fields, start } = await setup({ n: 2 });
-    await startSearchStatus(sr.id, chatId);
+    await started(sr.id, chatId);
     failNext.telegram_edit = new ProviderError("Telegram editMessageText 429", "telegram", true, "429");
     await answer(structs[0]!, fields[0]!.id, start, "no");
     await vi.waitFor(() => expect(edits(chatId)).toHaveLength(1));
-    expect((await row(sr.id)).telegramStatusText).toBe(edits(chatId)[0]!.text);
+    await vi.waitFor(async () => expect((await row(sr.id)).telegramStatusText).toBe(edits(chatId)[0]!.text));
     expect((await row(sr.id)).telegramStatusRef).not.toBeNull();
   });
 
   it("errore definitivo: azzera il riferimento e non tocca la ricerca", async () => {
     const { sr, chatId, structs, fields, start } = await setup({ n: 2 });
-    await startSearchStatus(sr.id, chatId);
+    await started(sr.id, chatId);
     const before = await row(sr.id);
     failNext.telegram_edit = new ProviderError("Telegram editMessageText 400: message to edit not found", "telegram", false, "400");
     await answer(structs[0]!, fields[0]!.id, start, "no");
@@ -235,7 +278,7 @@ describe.skipIf(!hasDb)("messaggio di stato della ricerca su Telegram", () => {
 
   it("Telegram scollegato: smette senza modificare e azzera il riferimento", async () => {
     const { sr, chatId, structs, fields, start, p } = await setup({ n: 2 });
-    await startSearchStatus(sr.id, chatId);
+    await started(sr.id, chatId);
     await db.update(schema.channelLinks).set({ status: "revoked" }).where(eq(schema.channelLinks.userId, p.id));
     await answer(structs[0]!, fields[0]!.id, start, "no");
     await vi.waitFor(async () => expect((await row(sr.id)).telegramStatusRef).toBeNull());
@@ -244,7 +287,7 @@ describe.skipIf(!hasDb)("messaggio di stato della ricerca su Telegram", () => {
 
   it("a chiusura scrive il testo finale e azzera il riferimento; gli eventi dopo non lo toccano", async () => {
     const { sr, chatId, structs, fields, start, p } = await setup({ auto: true });
-    await startSearchStatus(sr.id, chatId);
+    await started(sr.id, chatId);
     await answer(structs[0]!, fields[0]!.id, start, "yes");
     await vi.waitFor(async () => expect((await row(sr.id)).telegramStatusRef).toBeNull());
     const done = edits(chatId);
@@ -274,7 +317,7 @@ describe.skipIf(!hasDb)("messaggio di stato della ricerca su Telegram", () => {
     teardownSearchStatus();
     setupSearchStatus({ force: true, groupMs: 40, retryMs: [], sweepMs: 400 });
     await searchStatusRealigned();
-    await startSearchStatus(sr.id, chatId);
+    await started(sr.id, chatId);
     failNext.telegram_edit = new ProviderError("Telegram editMessageText 503", "telegram", true, "503");
     await answer(structs[0]!, fields[0]!.id, start, "yes");
     await vi.waitFor(() => expect(failNext.telegram_edit).toBeUndefined());

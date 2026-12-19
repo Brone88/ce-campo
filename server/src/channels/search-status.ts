@@ -3,20 +3,25 @@
  * riga per struttura, poi modificato sul posto a ogni cambio. Vale solo per le ricerche avviate dalla chat Telegram
  * (`searchOriginChannel`); WhatsApp, PWA e avvisi dell'outbox restano com'erano.
  * `searches.telegram_status_ref` («chatId:messageId») e' il messaggio vivo; null = nessuno, e a chiusura si azzera.
+ * «chatId:0» = messaggio ancora da inviare: un primo invio fallito si ritenta come una modifica, anche dopo un riavvio.
  * Gli errori non escono mai verso il bus o il dominio.
  */
-import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import { features } from "../config/env";
 import { db, schema } from "../db/client";
 import { searchOriginChannel } from "../domain/channels";
 import { bus, type RealtimeEvent } from "../domain/ports";
 import { getSearch } from "../domain/search";
 import { ACTIVE_SEARCH } from "../domain/slots";
+import { runInOperation } from "../metering";
 import { editMessageText, sendMessage } from "../metering/providers/telegram";
 import { ProviderError } from "../metering/providers/errors";
 import { searchStatusText } from "./search-status-text";
 
-const { searches } = schema;
+const { operations, searches } = schema;
+
+/** `messageId` di un messaggio di stato ancora da inviare (Telegram parte da 1). */
+const TO_SEND = 0;
 
 export interface SearchStatusOptions {
   /** Abilita anche senza token Telegram (test). */
@@ -64,7 +69,20 @@ async function clearRef(searchId: string, ref: string): Promise<void> {
   await db.update(searches).set({ telegramStatusRef: null, telegramStatusText: null }).where(and(eq(searches.id, searchId), eq(searches.telegramStatusRef, ref)));
 }
 
-/** Un aggiornamento: rilegge tutto, modifica il messaggio se il testo e' cambiato, chiude a ricerca conclusa. Lancia solo gli errori del provider. */
+/** Invia il messaggio di stato; il consumo va sull'operazione della ricerca, perche' un nuovo tentativo gira fuori dal turno. */
+async function sendStatus(searchId: string, chatId: string, text: string): Promise<string> {
+  const [op] = await db
+    .select({ id: operations.id })
+    .from(operations)
+    .where(and(eq(operations.searchId, searchId), eq(operations.type, "search")))
+    .orderBy(asc(operations.startedAt))
+    .limit(1);
+  const send = () => sendMessage(chatId, text);
+  const { providerRef } = await (op ? runInOperation({ operationId: op.id, type: "search" }, send) : send());
+  return providerRef;
+}
+
+/** Un aggiornamento: rilegge tutto, invia il messaggio se manca ancora, modifica il messaggio se il testo e' cambiato, chiude a ricerca conclusa. Lancia solo gli errori del provider. */
 async function updateOnce(searchId: string): Promise<void> {
   const [row] = await db.select({ ref: searches.telegramStatusRef, text: searches.telegramStatusText, userId: searches.userId }).from(searches).where(eq(searches.id, searchId));
   const ref = row?.ref;
@@ -78,6 +96,20 @@ async function updateOnce(searchId: string): Promise<void> {
   const view = await getSearch(searchId);
   if (!view) return;
   const { text, final } = searchStatusText(view);
+  if (messageId === TO_SEND) {
+    // nel frattempo non c'e' piu' nulla in attesa: gli esiti sono gia' arrivati con gli avvisi
+    if (final || !view.options.some((o) => o.state === "pending")) return clearRef(searchId, ref);
+    let sentRef: string;
+    try {
+      sentRef = await sendStatus(searchId, chatId, text);
+    } catch (e) {
+      // errore non del provider (es. consumo non registrato): il messaggio puo' essere partito, non se ne manda un altro
+      if (!(e instanceof ProviderError)) await clearRef(searchId, ref);
+      throw e;
+    }
+    await db.update(searches).set({ telegramStatusRef: sentRef, telegramStatusText: text }).where(and(eq(searches.id, searchId), eq(searches.telegramStatusRef, ref)));
+    return;
+  }
   if (text !== row.text) {
     await editMessageText(chatId, messageId, text);
     await db.update(searches).set({ telegramStatusText: text }).where(and(eq(searches.id, searchId), eq(searches.telegramStatusRef, ref)));
@@ -165,7 +197,8 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
 }
 
 /**
- * Crea il messaggio di stato dopo la risposta dell'agente. Procede solo per una ricerca attiva, con opzioni in attesa,
+ * Chiede il messaggio di stato dopo la risposta dell'agente; l'invio, con i nuovi tentativi, avviene nella coda della
+ * ricerca senza trattenere il webhook. Procede solo per una ricerca attiva, con opzioni in attesa,
  * senza messaggio gia' creato e avviata da questa chat Telegram. Non lancia.
  */
 export async function startSearchStatus(searchId: string, chatId: string): Promise<void> {
@@ -176,15 +209,12 @@ export async function startSearchStatus(searchId: string, chatId: string): Promi
     if (!row || row.ref) return;
     const origin = await searchOriginChannel(view.userId, searchId);
     if (origin?.channel !== "telegram" || origin.address !== chatId) return;
-    const { text } = searchStatusText(view);
-    const { providerRef } = await sendMessage(chatId, text);
     const saved = await db
       .update(searches)
-      .set({ telegramStatusRef: providerRef, telegramStatusText: text })
+      .set({ telegramStatusRef: `${chatId}:${TO_SEND}`, telegramStatusText: null })
       .where(and(eq(searches.id, searchId), isNull(searches.telegramStatusRef)))
       .returning({ id: searches.id });
     if (!saved.length) return;
-    // cambi avvenuti durante l'invio; nella stessa coda degli eventi, senza trattenere il webhook
     void runEntry(searchId).catch(() => undefined);
   } catch (e) {
     console.error(`[search-status] avvio ${searchId}:`, (e as Error).message);
