@@ -44,6 +44,8 @@ interface ContactChangeProps {
   hideCurrent?: boolean;
   /** Senza password e con email non verificata: la conferma d'identità passa da Google, nessun codice all'email. */
   googleConfirm?: boolean;
+  /** Avvisa la pagina quando il cambio si apre o si chiude, per nascondere il modulo del codice. Deve essere stabile. */
+  onOpenChange?: (open: boolean) => void;
 }
 
 interface DoneState {
@@ -62,7 +64,7 @@ export function normalizePhone(p: string): string {
 }
 
 /** Cambio di email o telefono dall'account: conferma d'identità, nuovo recapito, codice sul nuovo recapito. */
-export function ContactChange({ kind, role, current, channelLinked, channelsPath, hasPassword, hideCurrent, googleConfirm: googleProp }: ContactChangeProps) {
+export function ContactChange({ kind, role, current, channelLinked, channelsPath, hasPassword, hideCurrent, googleConfirm: googleProp, onOpenChange }: ContactChangeProps) {
   const t = useCopy();
   const toast = useToast();
   const qc = useQueryClient();
@@ -88,6 +90,13 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
   const busyRef = useRef(false);
   const refocusChange = useRef(false);
   const focusDone = useRef(false);
+
+  const open = step !== "idle";
+  useEffect(() => {
+    if (!open) return;
+    onOpenChange?.(true);
+    return () => onOpenChange?.(false);
+  }, [open, onOpenChange]);
 
   // conto alla rovescia del «nuovo codice»
   useEffect(() => {

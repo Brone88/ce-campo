@@ -322,7 +322,8 @@ describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", (
   });
 
   it("sweep senza filtri (come in produzione), su un orario che solo questo test usa", async () => {
-    const start = new Date(Date.UTC(2040, 2, 1, 19, 0));
+    // molto oltre `slot(n)` degli altri file (giugno 2037 + n giorni: con n > 1000 arrivava a marzo 2040)
+    const start = new Date(Date.UTC(2060, 2, 1, 19, 0));
     const x = await booked(start);
     const c = await conv(x.p.id, "player");
     const out = await sweepSessionCleanups(min(start, 1), { allMatches: true, userIds: [x.p.id] });

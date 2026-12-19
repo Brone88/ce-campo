@@ -233,7 +233,10 @@ describe("Verify: conferma con Google dall'account", () => {
   test("«Cambia email» mostra «Conferma con Google» senza password", async () => {
     me = meWith({ email: false, phone: true, identity: false });
     renderVerify("/account/verifiche");
+    const before = screen.getAllByRole("button", { name: "Invia il codice" }).length;
     fireEvent.click(await screen.findByRole("button", { name: "Cambia email" }));
+    // il modulo del codice dell'email si nasconde: un solo pulsante primario nel passo
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Invia il codice" })).toHaveLength(before - 1));
     expect(await screen.findByRole("button", { name: "Conferma con Google" })).toBeInTheDocument();
   });
 });

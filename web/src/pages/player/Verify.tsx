@@ -113,11 +113,11 @@ export function OtpForm({ withPhone, onRequest, onVerify, onVerified }: OtpFormP
 }
 
 /** «Cambia» di email o telefono del giocatore: legge i canali per sapere quale cadrebbe col cambio. */
-function PlayerContactChange({ kind, current, hasPassword, hideCurrent, googleConfirm }: { kind: "email" | "phone"; current: string; hasPassword: boolean; hideCurrent?: boolean; googleConfirm?: boolean }) {
+function PlayerContactChange({ kind, current, hasPassword, hideCurrent, googleConfirm, onOpenChange }: { kind: "email" | "phone"; current: string; hasPassword: boolean; hideCurrent?: boolean; googleConfirm?: boolean; onOpenChange?: (open: boolean) => void }) {
   const channels = useQuery({ queryKey: ["me", "channels"], queryFn: () => api.me.channels() });
   const provider = kind === "email" ? "email" : "whatsapp";
   const linked = !!channels.data?.channels.some((c) => c.provider === provider && c.linked);
-  return <ContactChange kind={kind} role="player" current={current} channelLinked={linked} channelsPath="/account/canali" hasPassword={hasPassword} hideCurrent={hideCurrent} googleConfirm={googleConfirm} />;
+  return <ContactChange kind={kind} role="player" current={current} channelLinked={linked} channelsPath="/account/canali" hasPassword={hasPassword} hideCurrent={hideCurrent} googleConfirm={googleConfirm} onOpenChange={onOpenChange} />;
 }
 
 /**
@@ -133,6 +133,8 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
   const me = useMe().data;
   const [params, setParams] = useSearchParams();
   const identity = params.get("identity");
+  /** «Cambia email» aperto sotto il modulo del codice: il modulo si nasconde (resta un solo pulsante primario) ma tiene il suo stato. */
+  const [changingEmail, setChangingEmail] = useState(false);
   const [identityError, setIdentityError] = useState(false);
   const account = context === "account";
   const second = !account && params.get("passo") === "altre";
@@ -175,7 +177,7 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
   const Frame = account ? PlayerFrame : PlainFrame;
 
   const change = (kind: "email" | "phone", hideCurrent?: boolean) => (
-    <PlayerContactChange kind={kind} current={(kind === "email" ? me.user.email : me.user.phone) ?? ""} hasPassword={hasPassword} hideCurrent={hideCurrent} googleConfirm={!hasPassword && !v.email} />
+    <PlayerContactChange kind={kind} current={(kind === "email" ? me.user.email : me.user.phone) ?? ""} hasPassword={hasPassword} hideCurrent={hideCurrent} googleConfirm={!hasPassword && !v.email} onOpenChange={hideCurrent ? setChangingEmail : undefined} />
   );
   const emailStep = (index: number) => (
     <Step
@@ -185,7 +187,9 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
       sub={account && v.email ? undefined : t("register.inserisci-il-codice-ricevuto")}
       detail={account ? change("email") : undefined}
     >
-      <OtpForm onRequest={() => api.auth.emailOtpRequest({})} onVerify={(code) => api.auth.emailOtpVerify({ code })} onVerified={refresh} />
+      <div hidden={changingEmail}>
+        <OtpForm onRequest={() => api.auth.emailOtpRequest({})} onVerify={(code) => api.auth.emailOtpVerify({ code })} onVerified={refresh} />
+      </div>
       {account && change("email", true)}
     </Step>
   );

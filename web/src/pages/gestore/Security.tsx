@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { BackLink } from "../../components/BackLink/BackLink";
@@ -18,6 +19,8 @@ export function GestoreSecurity() {
   const me = useMe().data;
   const { active } = useActiveStructure();
   const channels = useQuery({ queryKey: GK.channels(active?.id), queryFn: () => api.gestore.channels(active?.id), enabled: !!active });
+  /** «Cambia email» aperto: il modulo del codice si nasconde ma tiene il suo stato. */
+  const [changingEmail, setChangingEmail] = useState(false);
   if (!me) return null;
   const linked = (provider: "email" | "whatsapp") => !!channels.data?.channels.some((c) => c.provider === provider && c.linked);
   const hasPassword = me.authMethods.some((m) => m.type === "password");
@@ -32,6 +35,7 @@ export function GestoreSecurity() {
       hasPassword={hasPassword}
       hideCurrent={hideCurrent}
       googleConfirm={!hasPassword && !me.verification.email}
+      onOpenChange={hideCurrent ? setChangingEmail : undefined}
     />
   );
 
@@ -47,7 +51,9 @@ export function GestoreSecurity() {
           sub={me.verification.email ? undefined : t("security.emailCodeTo", { email })}
           detail={change("email")}
         >
-          <OtpForm onRequest={() => api.auth.emailOtpRequest({})} onVerify={(code) => api.auth.emailOtpVerify({ code })} onVerified={() => void qc.invalidateQueries({ queryKey: ME_KEY })} />
+          <div hidden={changingEmail}>
+            <OtpForm onRequest={() => api.auth.emailOtpRequest({})} onVerify={(code) => api.auth.emailOtpVerify({ code })} onVerified={() => void qc.invalidateQueries({ queryKey: ME_KEY })} />
+          </div>
           {change("email", true)}
         </Step>
         <Step index={2} done={me.verification.phone} title={me.verification.phone ? t("verify.phoneVerified") : t("register.conferma-il-telefono")} detail={change("phone")}>
