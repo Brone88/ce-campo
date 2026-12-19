@@ -268,9 +268,9 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     expect(msgs[0]!.text).toContain("chiede di spostare la tua partita");
     expect(msgs[0]!.text).toContain("Il prezzo diventa € 95.");
     expect(msgs[0]!.text).toContain("Ti va bene? Dimmi sì o no.");
-    expect(sc.notes.join(" ")).toContain("chiede di spostare la prenotazione");
-    expect(sc.notes.join(" ")).toContain("Il prezzo diventa");
-    expect(sc.notes.join(" ")).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+    expect(sc.chatNotes.join(" ")).toContain("chiede di spostare la prenotazione");
+    expect(sc.chatNotes.join(" ")).toContain("Il prezzo diventa");
+    expect(sc.chatNotes.join(" ")).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
   });
 
   it("giocatore: «sì» scritto autorizza SOLO l'accettazione di quella richiesta; il modello chiama answer_move_request e la prenotazione passa al campo nuovo con il prezzo nuovo", async () => {
@@ -392,7 +392,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     await flushNotices();
     const sc = scopeOf(await convOf("whatsapp", phone));
     expect(Object.values(sc.pending).filter((p) => p.command === "p_move_answer")).toHaveLength(0);
-    expect(sc.notes.join(" ")).toContain("c'era in sospeso");
+    expect(sc.chatNotes.join(" ")).toContain("c'era in sospeso");
   });
 
   it("prompt: giocatore e gestore vedono la richiesta in attesa; l'ultimo avviso sparisce quando non e' piu' in attesa; le regole ci sono solo col flag", async () => {
@@ -403,7 +403,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     expect(pText).toContain("answer_move_request");
     expect(pText).toContain("Ultimo avviso in questa chat: richiesta della struttura di spostare la partita");
     expect(pText).not.toContain("Non puoi telefonare al giocatore");
-    const gConv = { scope: { agent: { proposals: {}, pending: {}, notes: [], noticeKeys: [] } } };
+    const gConv = { scope: { agent: { proposals: {}, pending: {}, notes: [], chatNotes: [], noticeKeys: [] } } };
     const tg = { user: { id: x.s.gestoreId, role: "gestore", structureIds: [x.s.id], name: "G" }, conv: { scope: (gConv.scope as { agent: AgentScope }).agent }, now: new Date(), brand: { ...agentForms("Gaia"), serviceName: "Campo Test" }, authorized: new Set<string>(), channel: "pwa" } as never;
     const gText = await buildInstructions(tg);
     expect(gText).toContain("Spostamenti proposti dal gestore, in attesa della risposta del giocatore");
@@ -433,8 +433,11 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     expect(msgs[0]!.text).toContain("Se devi annullarla scrivimelo.");
     const sc = scopeOf(conv);
     expect(sc.lastNotice).toMatchObject({ kind: "gestore.move_result", bookingId: x.b.id });
-    expect(sc.notes.join(" ")).toContain("rifiutato dal giocatore");
-    expect(sc.notes.join(" ")).toContain("cancel_booking");
+    // testo uguale sui due canali: una sola nota, nella chat dell'app (D76)
+    expect(sc.notes).toEqual([]);
+    const app = scopeOf(await convOf("pwa", x.s.gestoreId)).notes.join(" ");
+    expect(app).toContain("rifiutato dal giocatore");
+    expect(app).toContain("cancel_booking");
   });
   it("S8 Telegram: la richiesta di spostamento arriva senza tastiera e un «sì» scritto accetta", async () => {
     const x = await booked(201);
@@ -531,13 +534,13 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
       expect(msgs[0]!.text).toContain("Se non accetti, la prenotazione viene annullata. Dimmi sì o no. Finché non rispondi resta tutto com'è.");
       expect(msgs[0]!.text).not.toContain("Ti va bene?");
       expect(sc.last!.options.map((o) => o.label)).toEqual(["Sì, va bene", "No, annulla"]);
-      expect(sc.notes.join(" ")).toContain("un «no» va confermato");
-      expect(sc.notes.join(" ")).not.toContain("un «no» rifiuta");
+      expect(sc.chatNotes.join(" ")).toContain("un «no» va confermato");
+      expect(sc.chatNotes.join(" ")).not.toContain("un «no» rifiuta");
       // con keep tutto come prima
       const y = await askedByGestore(215, { onDecline: "keep" });
       const sy = scopeOf((await convOf("whatsapp", y.phone))!);
       expect(sy.last!.options.map((o) => o.label)).toEqual(["Accetta lo spostamento", "Rifiuta"]);
-      expect(sy.notes.join(" ")).toContain("un «no» rifiuta");
+      expect(sy.chatNotes.join(" ")).toContain("un «no» rifiuta");
     });
 
     it.each([["sì"], ["sì, annulla"], ["confermo"]])("«no» scritto: il tool chiede conferma e non annulla; «%s» annulla e risponde col testo fisso", async (yes) => {

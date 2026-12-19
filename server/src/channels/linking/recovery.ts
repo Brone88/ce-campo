@@ -6,7 +6,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { schema } from "../../db/client";
 import { audit, type Tx } from "../../domain/tx";
 
-const { users, authMethods, sessions, channelLinks, channelLinkRequests, pushSubscriptions, verifications, eventsAudit } = schema;
+const { users, agentMemories, conversations, chatMessages, authMethods, sessions, channelLinks, channelLinkRequests, pushSubscriptions, verifications, eventsAudit } = schema;
 export const UNPROVEN_CLEANUP = "account.unproven_cleanup";
 
 /**
@@ -52,6 +52,12 @@ export async function detachUnprovenAccount(tx: Tx, userId: string): Promise<boo
     .update(users)
     .set({ phoneE164: null, phoneVerifiedAt: null, identityVerifiedAt: null, identityMethod: null, identityHash: null })
     .where(eq(users.id, userId));
+  // Memoria del Joker (D76): chi recupera l'account non deve trovare ciò che si erano detti con chi lo aveva registrato. La memoria si azzera
+  // al prossimo uso (`reset_due`), messaggi e stato delle chat spariscono ora; la vecchia conversazione OpenAI la cancella il job.
+  await tx.update(agentMemories).set({ resetDue: true, updatedAt: now }).where(eq(agentMemories.userId, userId));
+  const chats = tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.userId, userId));
+  await tx.delete(chatMessages).where(inArray(chatMessages.conversationId, chats));
+  await tx.update(conversations).set({ scope: null }).where(eq(conversations.userId, userId));
   await audit(tx, { type: UNPROVEN_CLEANUP, entityType: "user", entityId: userId, actorUserId: userId, actorRole: u.role, payload: { unlinked: links.map((l) => l.provider), push: push.length } });
   return true;
 }

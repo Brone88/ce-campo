@@ -2,9 +2,9 @@
  * Adattatore temporaneo: stesso comportamento di legacy/services/ai-orchestrator.js (nessun tool),
  * ma con prompt dal brand, conversazione persistita in `conversations` e consumi misurati.
  */
-import { and, eq } from "drizzle-orm";
 import { brand, env, features } from "../config/env";
 import { db, schema } from "../db/client";
+import { loadMemory, personKey, saveMemoryConversation } from "../agent/memory";
 import { createConversation, createResponse } from "../metering/providers/openai";
 import type { InboundText, InboundTextResult } from "./inbound";
 import { inConversation } from "./ops";
@@ -21,22 +21,21 @@ function instructions(): string {
 }
 
 async function conversationFor(m: InboundText): Promise<string> {
-  const where = and(eq(schema.conversations.channel, m.channel), eq(schema.conversations.externalKey, m.externalKey));
-  const [row] = await db.select().from(schema.conversations).where(where).limit(1);
-  if (row?.openaiConversationId) return row.openaiConversationId;
-  const openaiId = await createConversation({ channel: m.channel, userId: m.user.id, conversationId: `${m.channel}:${m.externalKey}` });
+  // la memoria è una per persona e ruolo (D76), condivisa con l'agente vero
+  const role = m.user.role === "gestore" ? "gestore" : "player";
+  const memory = await loadMemory(m.user.id, role, { drop: true });
   await db
     .insert(schema.conversations)
-    .values({ channel: m.channel, externalKey: m.externalKey, openaiConversationId: openaiId, userId: m.user.id, role: m.user.role })
-    .onConflictDoUpdate({
-      target: [schema.conversations.channel, schema.conversations.externalKey],
-      set: { openaiConversationId: openaiId, lastActivityAt: new Date() },
-    });
+    .values({ channel: m.channel, externalKey: m.externalKey, userId: m.user.id, role: m.user.role })
+    .onConflictDoUpdate({ target: [schema.conversations.channel, schema.conversations.externalKey], set: { lastActivityAt: new Date() } });
+  if (memory.openaiConversationId) return memory.openaiConversationId;
+  const openaiId = await createConversation({ channel: m.channel, userId: m.user.id, conversationId: `${m.channel}:${m.externalKey}` });
+  await saveMemoryConversation(null, m.user.id, role, openaiId);
   return openaiId;
 }
 
 export function legacyAgentReply(m: InboundText): Promise<InboundTextResult> {
-  const key = `${m.channel}:${m.externalKey}`;
+  const key = personKey(m.user.id);
   const run = async (): Promise<InboundTextResult> => {
     if (!features.providers.openai) return { text: null };
     return inConversation({ userId: m.user.id, actorRole: m.user.role, channel: m.channel }, async () => {

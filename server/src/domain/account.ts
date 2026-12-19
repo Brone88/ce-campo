@@ -27,6 +27,7 @@ const {
   notificationsOutbox,
   searches,
   conversations,
+  agentMemories,
   agentSessions,
 } = schema;
 
@@ -89,15 +90,17 @@ export async function deleteUserAccount(tx: Tx, userId: string): Promise<Deleted
   const ownSearches = tx.select({ id: searches.id }).from(searches).where(eq(searches.userId, userId));
   await tx.update(bookings).set({ searchId: null }).where(inArray(bookings.searchId, ownSearches));
   await tx.delete(searches).where(eq(searches.userId, userId)); // search_options a cascata
+  // la memoria del Joker (D76) sparisce a cascata con l'utente: gli id OpenAI si raccolgono prima
+  const memories = await tx.select({ openaiId: agentMemories.openaiConversationId }).from(agentMemories).where(eq(agentMemories.userId, userId));
   // chat_messages a cascata
-  const removedChats = await tx.delete(conversations).where(eq(conversations.userId, userId)).returning({ openaiId: conversations.openaiConversationId });
+  const removedChats = await tx.delete(conversations).where(eq(conversations.userId, userId)).returning({ openaiId: conversations.legacyOpenaiConversationId });
   await tx.delete(users).where(eq(users.id, userId)); // a cascata: metodi di accesso, sessioni, canali, push, preferenze
 
   await audit(tx, { type: "account.deleted", entityType: "user", entityId: userId, payload: { role: u.role } });
   return {
     userId,
     email: u.emailVerifiedAt ? u.email : null,
-    openaiConversationIds: removedChats.map((c) => c.openaiId).filter((id): id is string => Boolean(id)),
+    openaiConversationIds: [...new Set([...memories.map((m) => m.openaiId), ...removedChats.map((c) => c.openaiId)].filter((id): id is string => Boolean(id)))],
   };
 }
 

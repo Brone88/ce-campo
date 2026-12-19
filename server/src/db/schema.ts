@@ -841,7 +841,8 @@ export const conversations = pgTable(
     channel: text("channel").notNull(),
     /** Chiave esterna del canale (chat id Telegram, numero WhatsApp, sessione PWA…). */
     externalKey: text("external_key").notNull(),
-    openaiConversationId: text("openai_conversation_id"),
+    /** Vecchia conversazione OpenAI per chat (D76): ora la memoria sta in `agent_memories`; qui resta solo l'elenco da cancellare, poi la colonna sparisce. */
+    legacyOpenaiConversationId: text("openai_conversation_id"),
     userId: uuid("user_id").references(() => users.id),
     role: text("role", { enum: USER_ROLES }),
     /** Ambito (es. structureId per il gestore). */
@@ -850,6 +851,30 @@ export const conversations = pgTable(
     lastActivityAt: ts("last_activity_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("conversations_channel_key_uq").on(t.channel, t.externalKey)],
+);
+
+/** Memoria del Joker: una per persona e ruolo, condivisa da tutte le sue chat (app, WhatsApp, Telegram). Trello #160. */
+export const agentMemories = pgTable(
+  "agent_memories",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role", { enum: USER_ROLES }).notNull(),
+    openaiConversationId: text("openai_conversation_id"),
+    /** Canale dell'ultimo messaggio entrato in memoria: al cambio entra un segno di sistema. */
+    lastChannel: text("last_channel"),
+    /** Avvisi già raccontati al modello (massimo 50): due chat non li ripetono. */
+    noticeKeys: jsonb("notice_keys").$type<string[]>().notNull().default([]),
+    /** Pulizia di fine partita rimandata (qualche chat non quieta): la riprende il job. */
+    cleanupDue: boolean("cleanup_due").notNull().default(false),
+    /** Memoria da azzerare appena possibile (recupero account): note svuotate al prossimo uso. */
+    resetDue: boolean("reset_due").notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("agent_memories_user_role_uq").on(t.userId, t.role)],
 );
 
 export const chatMessages = pgTable(

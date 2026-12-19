@@ -255,10 +255,12 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     expect(fake.calls.length).toBe(2);
     expect(await getActiveSearch(p.id)).toBeTruthy();
     expect(reply2 && "text" in reply2 ? reply2.text : "").toContain("Sto verificando");
-    // la conversazione dei canali testuali e separata da quella della PWA
+    // la chat dei canali testuali e separata da quella della PWA (la memoria del Joker è una sola)
     const rows = await db.select().from(schema.conversations).where(eq(schema.conversations.userId, p.id));
     expect(rows.map((c) => c.channel).sort()).toEqual(["telegram"]);
-    expect(rows[0]!.openaiConversationId).toMatch(/^conv_fake_/);
+    const [memory] = await db.select().from(schema.agentMemories).where(eq(schema.agentMemories.userId, p.id));
+    expect(memory!.openaiConversationId).toMatch(/^conv_fake_/);
+    expect(memory!.lastChannel).toBe("telegram");
   });
 
   it("text channels: a bare «1» after the confirm statement does not start the search (it is a normal model turn)", async () => {

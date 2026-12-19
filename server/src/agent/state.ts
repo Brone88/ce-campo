@@ -7,7 +7,8 @@ import { and, desc, eq, lt } from "drizzle-orm";
 import type { ChatCommand, ChatWidget, FootballType } from "@cecampo/shared";
 import { ChatWidgetSchema } from "@cecampo/shared";
 import { db, schema } from "../db/client";
-import { countMessage } from "./sessions";
+import { closeConversationSession, countMessage } from "./sessions";
+import { loadMemory } from "./memory";
 
 export type AgentChannel = "pwa" | "telegram" | "whatsapp";
 
@@ -161,13 +162,15 @@ export interface AgentScope {
    * `carried`: le scelte arrivano da un messaggio precedente (un turno senza nuove scelte le porta avanti una volta sola).
    */
   last?: LastOptions;
-  /** Esiti di azioni deterministiche non ancora viste dal modello. */
+  /** Esiti di azioni deterministiche non ancora viste dal modello. Generali: valgono per la persona, le raccoglie il primo turno col modello di una chat qualsiasi (D76). */
   notes: string[];
+  /** Note legate a QUESTA chat (conferma di annullamento armata, «Segnala variazione», «c'era in sospeso»): le legge solo questa chat. */
+  chatNotes: string[];
   /** Ultimo avviso registrato in questa chat (vedi `recordNotice`). */
   lastNotice?: LastNotice;
-  /** Avvisi del giocatore gia presenti in questa chat (`booked:<id>`, `exhausted:<id>`): non si ripetono come messaggio. */
+  /** Avvisi del giocatore gia presenti in questa chat (`booked:<id>`, `exhausted:<id>`): non si ripetono come messaggio. Al modello li racconta una volta sola `agent_memories.notice_keys`. */
   noticeKeys?: string[];
-  /** Pulizia di fine partita rimandata (chat non quieta): lo sweep la riprende finché non è fatta (vedi `cleanup.ts`). */
+  /** Solo nello stato salvato prima di D76 (la migrazione 0046 lo porta in `agent_memories.cleanup_due`): non si scrive più, si ignora e si toglie. */
   cleanupDue?: boolean;
   /** La scheda «Completa il tuo accesso» è già uscita in questa chat: non si ripete in automatico. */
   accessShown?: true;
@@ -316,10 +319,15 @@ export function purgeScopeFor(scope: AgentScope, m: MatchRefs): boolean {
     scope.notes = notes;
     changed = true;
   }
+  const chatNotes = scope.chatNotes.filter((n) => ![...ids, ...checks].some((id) => n.includes(id)) && !(code && n.includes(code)));
+  if (chatNotes.length !== scope.chatNotes.length) {
+    scope.chatNotes = chatNotes;
+    changed = true;
+  }
   return changed;
 }
 
-export const emptyScope = (): AgentScope => ({ proposals: {}, pending: {}, notes: [] });
+export const emptyScope = (): AgentScope => ({ proposals: {}, pending: {}, notes: [], chatNotes: [] });
 
 export interface Conv {
   id: string;
@@ -338,14 +346,24 @@ export const newId = () => randomBytes(9).toString("base64url");
 
 function parseScope(raw: unknown): AgentScope {
   const agent = (raw as { agent?: Partial<AgentScope> } | null)?.agent;
-  return { ...emptyScope(), ...(agent ?? {}), proposals: agent?.proposals ?? {}, pending: agent?.pending ?? {}, notes: agent?.notes ?? [] };
+  const scope = { ...emptyScope(), ...(agent ?? {}), proposals: agent?.proposals ?? {}, pending: agent?.pending ?? {}, notes: agent?.notes ?? [], chatNotes: agent?.chatNotes ?? [] };
+  delete scope.cleanupDue; // vecchio formato (D76): la pulizia rimandata sta in `agent_memories`
+  return scope;
 }
 
+/**
+ * La chat di un canale (si crea se manca). `inQueue`: chiamata da dentro la coda della persona, quindi una memoria da azzerare
+ * (`reset_due`) si azzera ORA, prima di leggere lo scope; fuori coda non si azzera nulla (D76).
+ * Se la riga appartiene a un altro utente o ruolo (numero ricollegato, cambio di ruolo) la chat passa al nuovo: sessione chiusa,
+ * messaggi del precedente cancellati, stato azzerato. La memoria di nessuno dei due si tocca.
+ */
 export async function loadConversation(
   channel: AgentChannel,
   externalKey: string,
   user: { id: string; role: "player" | "gestore" },
+  opts: { inQueue?: boolean } = {},
 ): Promise<Conv> {
+  const memory = await loadMemory(user.id, user.role, { drop: opts.inQueue === true });
   const where = and(eq(schema.conversations.channel, channel), eq(schema.conversations.externalKey, externalKey));
   let [row] = await db.select().from(schema.conversations).where(where).limit(1);
   if (!row) {
@@ -355,19 +373,21 @@ export async function loadConversation(
       .onConflictDoNothing();
     [row] = await db.select().from(schema.conversations).where(where).limit(1);
   } else if (row.userId !== user.id || row.role !== user.role) {
-    // account ricollegato o cambio di ruolo: la conversazione segue l'utente autenticato, lo stato si azzera
-    await db
-      .update(schema.conversations)
-      .set({ userId: user.id, role: user.role, scope: null, openaiConversationId: null })
-      .where(eq(schema.conversations.id, row.id));
-    row = { ...row, userId: user.id, role: user.role, scope: null, openaiConversationId: null };
+    // account ricollegato o cambio di ruolo: la chat segue l'utente autenticato e lo stato si azzera; i messaggi di un'ALTRA persona spariscono
+    const otherPerson = row.userId !== user.id;
+    await closeConversationSession(row.id, "reset");
+    await db.transaction(async (tx) => {
+      if (otherPerson) await tx.delete(schema.chatMessages).where(eq(schema.chatMessages.conversationId, row!.id));
+      await tx.update(schema.conversations).set({ userId: user.id, role: user.role, scope: null }).where(eq(schema.conversations.id, row!.id));
+    });
+    row = { ...row, userId: user.id, role: user.role, scope: null };
   }
   const r = row!;
   return {
     id: r.id,
     channel: r.channel,
     externalKey: r.externalKey,
-    openaiConversationId: r.openaiConversationId,
+    openaiConversationId: memory.openaiConversationId,
     userId: r.userId,
     role: r.role,
     scope: parseScope(r.scope),
@@ -392,14 +412,14 @@ export async function findConversation(channel: AgentChannel, externalKey: strin
     .where(and(eq(schema.conversations.channel, channel), eq(schema.conversations.externalKey, externalKey)))
     .limit(1);
   if (!r || r.userId !== userId) return null;
-  return { id: r.id, channel: r.channel, externalKey: r.externalKey, openaiConversationId: r.openaiConversationId, userId: r.userId, role: r.role, scope: parseScope(r.scope) };
+  return { id: r.id, channel: r.channel, externalKey: r.externalKey, openaiConversationId: null, userId: r.userId, role: r.role, scope: parseScope(r.scope) };
 }
 
 /** Una conversazione per id, con lo stato com'è (nessun azzeramento per cambio di utente: chi chiama ha già scelto la riga giusta). */
 export async function loadConversationById(id: string): Promise<(Conv & { lastActivityAt: Date }) | null> {
   const [r] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, id)).limit(1);
   if (!r) return null;
-  return { id: r.id, channel: r.channel, externalKey: r.externalKey, openaiConversationId: r.openaiConversationId, userId: r.userId, role: r.role, scope: parseScope(r.scope), lastActivityAt: r.lastActivityAt };
+  return { id: r.id, channel: r.channel, externalKey: r.externalKey, openaiConversationId: null, userId: r.userId, role: r.role, scope: parseScope(r.scope), lastActivityAt: r.lastActivityAt };
 }
 
 /** `touch: false`: lavoro di manutenzione, non attività della chat (non sposta `lastActivityAt`, da cui dipende il «quieta»). */
@@ -414,6 +434,7 @@ export async function saveScope(conv: Conv, opts: { touch?: boolean } = {}): Pro
     if (now - Date.parse(p.createdAt) > TTL_MS) delete conv.scope.proposals[k];
   }
   conv.scope.notes = conv.scope.notes.slice(-MAX_NOTES);
+  conv.scope.chatNotes = conv.scope.chatNotes.slice(-MAX_NOTES);
   const cand = conv.scope.addressCandidates;
   if (cand && now - Date.parse(cand.createdAt) > TTL_MS) delete conv.scope.addressCandidates;
   await db
@@ -422,20 +443,12 @@ export async function saveScope(conv: Conv, opts: { touch?: boolean } = {}): Pro
     .where(eq(schema.conversations.id, conv.id));
 }
 
-/** Nuova sessione: cancella i messaggi e azzera stato e conversazione OpenAI. La riga resta (id usato da metering e bus). */
+/** Svuota una chat: cancella i messaggi e azzera lo stato. La riga resta (id usato da metering e bus). La memoria del Joker non si tocca qui (vedi `dropMemory`). */
 export async function resetConversation(convId: string): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.delete(schema.chatMessages).where(eq(schema.chatMessages.conversationId, convId));
-    await tx
-      .update(schema.conversations)
-      .set({ scope: null, openaiConversationId: null })
-      .where(eq(schema.conversations.id, convId));
+    await tx.update(schema.conversations).set({ scope: null }).where(eq(schema.conversations.id, convId));
   });
-}
-
-export async function saveOpenAIConversationId(conv: Conv, id: string): Promise<void> {
-  conv.openaiConversationId = id;
-  await db.update(schema.conversations).set({ openaiConversationId: id }).where(eq(schema.conversations.id, conv.id));
 }
 
 export interface StoredMessage {

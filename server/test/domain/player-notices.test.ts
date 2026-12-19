@@ -72,6 +72,9 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const conv = await loadConversation("whatsapp", phone, { id: userId, role: "player" });
     return { phone, convId: conv.id };
   }
+  /** La memoria unica del Joker del giocatore (D76): la conversazione OpenAI che le sue chat condividono. */
+  const setMemory = (userId: string, openaiId: string) =>
+    db.insert(schema.agentMemories).values({ userId, role: "player", openaiConversationId: openaiId }).onConflictDoUpdate({ target: [schema.agentMemories.userId, schema.agentMemories.role], set: { openaiConversationId: openaiId } });
   const messagesOf = (convId: string) => db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, convId)).orderBy(schema.chatMessages.createdAt);
   const pwaOf = async (userId: string) => {
     const [c] = await db.select().from(schema.conversations).where(and(eq(schema.conversations.channel, "pwa"), eq(schema.conversations.externalKey, userId)));
@@ -337,9 +340,8 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const x = await booked(86);
     await reportConflict({ bookingId: x.b.id, reason: "closure", actor: gestoreActor(x.s.gestoreId) });
     const fake = fakeOpenAI();
-    // la chat PWA ha già una conversazione OpenAI; quella WhatsApp no
-    const pwaConv = await loadConversation("pwa", x.p.id, { id: x.p.id, role: "player" });
-    await db.update(schema.conversations).set({ openaiConversationId: "conv_existing_pwa" }).where(eq(schema.conversations.id, pwaConv.id));
+    // la memoria del Joker è una sola, con una conversazione OpenAI: la condividono la chat PWA e quella WhatsApp
+    await setMemory(x.p.id, "conv_existing_pwa");
     const [row] = await outbox({ kind: "player.conflict", userId: x.p.id });
     await processRow({ ...row!, attempts: 1 });
     await flushPlayerNotices();
@@ -359,8 +361,12 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     expect(usage[0]!.operationId).toBe(opId);
     const free = await db.select().from(schema.operations).where(and(eq(schema.operations.userId, x.p.id), eq(schema.operations.type, "conversation_free")));
     expect(free).toHaveLength(0);
+    // l'avviso è nella cronologia di entrambe le chat, ma al modello è raccontato una volta sola: nessuna nota nella chat WhatsApp
     const [wa] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, x.wa.convId));
-    expect(scopeOf(wa).notes.some((n) => n.includes("Chiusura") && n.includes(x.s.name))).toBe(true);
+    expect(scopeOf(wa).notes).toEqual([]);
+    expect(await messagesOf(x.wa.convId)).toHaveLength(1);
+    const [mem] = await db.select().from(schema.agentMemories).where(eq(schema.agentMemories.userId, x.p.id));
+    expect(mem!.noticeKeys.length).toBeGreaterThan(0);
   });
 
   it("una chat PWA con altro ruolo non viene toccata né azzerata", async () => {
@@ -410,7 +416,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const x = await booked(90);
     const fake = fakeOpenAI();
     const conv = await loadConversation("pwa", x.p.id, { id: x.p.id, role: "player" });
-    await db.update(schema.conversations).set({ openaiConversationId: "conv_no_ctx" }).where(eq(schema.conversations.id, conv.id));
+    await setMemory(x.p.id, "conv_no_ctx");
     await recordNotice({ userId: x.p.id, role: "player", kind: "player.booked", payload: { code: x.b.code, structureName: x.s.name, bookingId: x.b.id }, deliveredOn: { channel: "pwa" } });
     expect(fake.itemCalls).toHaveLength(0);
     expect(scopeOf(await pwaOf(x.p.id)).notes.some((n) => n.includes(x.s.name))).toBe(true);
@@ -421,7 +427,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     fakeOpenAI();
     setOpenAIClient({ conversations: { items: { create: async () => { throw new Error("items down"); } } } } as never);
     const conv = await loadConversation("pwa", x.p.id, { id: x.p.id, role: "player" });
-    await db.update(schema.conversations).set({ openaiConversationId: "conv_down" }).where(eq(schema.conversations.id, conv.id));
+    await setMemory(x.p.id, "conv_down");
     await dispatch("player.booked", x.p.id);
     expect(scopeOf(await pwaOf(x.p.id)).notes.some((n) => n.includes(x.s.name))).toBe(true);
   });

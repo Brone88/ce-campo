@@ -1,20 +1,23 @@
 /**
- * Pulizia della sessione all'orario della partita (Trello #79/#80, S5). Al `start_at` di una prenotazione (qualsiasi stato) o di una
- * ricerca finita senza prenotazione, nelle chat del giocatore e (per le prenotazioni) dei gestori della struttura:
- *  1. SEMPRE: spurgo mirato dello scope (azioni in sospeso, proposte, ultimo avviso, chiavi, note di quella partita);
- *  2. memoria dell'assistente (conversazione OpenAI + note) azzerata, solo se la chat è quieta;
- *  3. cronologia visibile (`chat_messages`) cancellata come `/nuova`, solo se è quieta E la persona non ha nient'altro di attivo.
- * Tutto passa dalla coda dei turni della chat (`enqueue`): nessun aggiornamento perso. Una chat non quieta si rimanda con
- * `scope.cleanupDue`: lo sweep la riprende al minuto successivo. Il lavoro non conta come attività (`saveScope` con `touch: false`).
+ * Pulizia della sessione all'orario della partita (Trello #79/#80, S5; D76). Al `start_at` di una prenotazione (qualsiasi stato) o di una
+ * ricerca finita senza prenotazione, per il giocatore e (per le prenotazioni) per i gestori della struttura, PERSONA per persona
+ * (la memoria del Joker è una per persona e ruolo, condivisa da tutte le sue chat):
+ *  1. SEMPRE: spurgo mirato dello scope di ogni chat (azioni in sospeso, proposte, ultimo avviso, chiavi, note di quella partita);
+ *  2. cronologia visibile (`chat_messages`) cancellata come `/nuova`, chat per chat, solo se quella chat è quieta E la persona non ha
+ *     nient'altro di attivo;
+ *  3. memoria dell'assistente (conversazione OpenAI + note) azzerata solo se TUTTE le chat sono quiete e nessuna trattiene.
+ * Tutto passa dalla coda della persona (`enqueue`): nessun aggiornamento perso. Se una chat non è quieta si rimanda con
+ * `agent_memories.cleanup_due`: lo sweep riprende la persona finché non è fatta (vedi `cleanPerson`). Il lavoro non conta come attività
+ * (`saveScope` con `touch: false`).
  */
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { bus } from "../domain";
-import { deleteConversation } from "../metering/providers/openai";
+import { dropMemory, loadMemory, personKey, setCleanupDue } from "./memory";
 import { enqueue } from "./orchestrator";
 import { hasLiveItems } from "./queries";
 import { closeConversationSession } from "./sessions";
-import { loadConversationById, pruneExpiredProposals, purgeScopeFor, resetConversation, saveScope, type MatchRefs } from "./state";
+import { loadConversationById, pruneExpiredProposals, purgeScopeFor, resetConversation, saveScope, type Conv, type MatchRefs } from "./state";
 
 /** Una chat è quieta se nessuno ci ha scritto e nessun turno l'ha toccata negli ultimi 15 minuti. */
 export const QUIET_MS = 15 * 60_000;
@@ -26,7 +29,7 @@ const WINDOW_MS = 48 * 3600_000;
 export interface CleanupFilter {
   bookingIds?: string[];
   searchIds?: string[];
-  /** Solo per i test: le chat con `cleanupDue` si riprendono solo di questi utenti. */
+  /** Solo per i test: le persone con pulizia rimandata si riprendono solo di questi utenti. */
   userIds?: string[];
   /** Solo per i test: le scansioni di prenotazioni e ricerche restano senza filtro (come in produzione); i filtri sopra non le limitano. */
   allMatches?: boolean;
@@ -62,81 +65,100 @@ async function checkIdsOf(searchId: string | null): Promise<string[]> {
   return [...new Set(rows.map((r) => r.id!))];
 }
 
-/** Una chat: spurgo (se `refs`), poi rotazione della memoria e wipe se è il momento. Dentro la coda dei turni della chat. */
-async function cleanConversation(convId: string, refs: MatchRefs | null, now: Date): Promise<Outcome> {
-  const probe = await loadConversationById(convId);
-  if (!probe) return "done";
-  return enqueue(`${probe.channel}:${probe.externalKey}`, async (): Promise<Outcome> => {
-    const conv = await loadConversationById(convId);
-    if (!conv?.userId) return "done";
-    const role = conv.role === "gestore" ? "gestore" : "player";
-    let changed = refs ? purgeScopeFor(conv.scope, refs) : false;
-    const sc = conv.scope;
-    if (pruneExpiredProposals(sc, now)) changed = true;
-    // ultima attività vera: anche un messaggio scritto senza passare da `saveScope` (es. un avviso) la sposta
-    const [lastMsg] = await db
-      .select({ at: sql<Date | null>`max(${schema.chatMessages.createdAt})` })
-      .from(schema.chatMessages)
-      .where(eq(schema.chatMessages.conversationId, conv.id));
-    const lastAt = Math.max(conv.lastActivityAt.getTime(), lastMsg?.at ? new Date(lastMsg.at).getTime() : 0);
-    const idleMs = now.getTime() - lastAt;
-    // proposte, bozza e riepilogo non hanno una scadenza utile: bloccano la rotazione solo finché la chat non è ferma da tanto
-    const holding = (Object.keys(sc.proposals).length > 0 || !!sc.draft || !!sc.recap) && idleMs < STALE_DRAFT_MS;
-    if (idleMs < QUIET_MS || holding) {
-      if (changed || !sc.cleanupDue) {
-        sc.cleanupDue = true;
-        await saveScope(conv, { touch: false });
-      }
-      return "deferred";
-    }
-    const remoteId = conv.openaiConversationId;
-    if (!(await hasLiveItems(conv.userId, role, now))) {
-      // come /nuova: via messaggi, stato e memoria. Su WhatsApp/Telegram si cancella solo la nostra copia.
-      // la sessione si chiude prima del testo (la fase D la classifica da qui)
-      await closeConversationSession(conv.id, "cleanup");
-      await resetConversation(conv.id);
-      if (remoteId) await deleteConversation(remoteId);
-      bus.publish({ type: "chat.message", userId: conv.userId, conversationId: conv.id });
+/** Tutto il lavoro su una persona e ruolo, dentro la sua coda: spurgo, cronologia per chat, memoria. */
+async function cleanPerson(userId: string, role: "player" | "gestore", refs: MatchRefs | null, now: Date): Promise<Outcome> {
+  return enqueue(personKey(userId), async (): Promise<Outcome> => {
+    // una memoria da azzerare (recupero account) si azzera ora, PRIMA di leggere gli scope: dropMemory svuota le note nel DB
+    const memory = await loadMemory(userId, role, { drop: true });
+    const ids = await conversationsOf(userId, role);
+    if (ids.length === 0 && !memory.openaiConversationId) {
+      // niente da fare: i segni si spengono comunque
+      await setCleanupDue(userId, role, false);
       return "done";
     }
-    // c'è altro in programma: la cronologia resta, la memoria riparte pulita (ciò che è vivo torna dal contesto del DB). Una sola scrittura.
-    sc.notes = [];
-    delete sc.cleanupDue;
-    await db.update(schema.conversations).set({ scope: { agent: sc }, openaiConversationId: null }).where(eq(schema.conversations.id, conv.id));
-    if (remoteId) await deleteConversation(remoteId);
-    return "done";
+    const chats: Array<{ conv: Conv; quiet: boolean }> = [];
+    for (const id of ids) {
+      const conv = await loadConversationById(id);
+      if (!conv?.userId) continue;
+      const sc = conv.scope;
+      if (refs) purgeScopeFor(sc, refs);
+      pruneExpiredProposals(sc, now);
+      // ultima attività vera: anche un messaggio scritto senza passare da `saveScope` (es. un avviso) la sposta
+      const [lastMsg] = await db
+        .select({ at: sql<Date | null>`max(${schema.chatMessages.createdAt})` })
+        .from(schema.chatMessages)
+        .where(eq(schema.chatMessages.conversationId, conv.id));
+      const lastAt = Math.max(conv.lastActivityAt.getTime(), lastMsg?.at ? new Date(lastMsg.at).getTime() : 0);
+      const idleMs = now.getTime() - lastAt;
+      // proposte, bozza e riepilogo non hanno una scadenza utile: bloccano la rotazione solo finché la chat non è ferma da tanto
+      const holding = (Object.keys(sc.proposals).length > 0 || !!sc.draft || !!sc.recap) && idleMs < STALE_DRAFT_MS;
+      chats.push({ conv, quiet: idleMs >= QUIET_MS && !holding });
+    }
+    const deferred = chats.some((c) => !c.quiet);
+    const live = chats.some((c) => c.quiet) ? await hasLiveItems(userId, role, now) : true;
+    // la memoria riparte pulita solo se TUTTE le chat sono quiete (e nessuna trattiene): prima di salvare gli scope, che così non riscrivono note vecchie
+    if (!deferred) {
+      await dropMemory(userId, role, { scopes: chats.map((c) => c.conv.scope) });
+      for (const c of chats) c.conv.scope.chatNotes = [];
+    }
+    for (const c of chats) {
+      const { conv } = c;
+      if (c.quiet && !live) {
+        // come /nuova: via messaggi e stato (su WhatsApp/Telegram solo la nostra copia). La sessione si chiude prima del testo (la fase D la classifica da qui).
+        const [cnt] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, conv.id));
+        const n = cnt?.n ?? 0;
+        if (n > 0) await closeConversationSession(conv.id, "cleanup");
+        await resetConversation(conv.id);
+        if (n > 0) bus.publish({ type: "chat.message", userId, conversationId: conv.id });
+      } else {
+        // c'è altro in programma (o la chat non è quieta): la cronologia resta. Si salva sempre: toglie anche il vecchio `cleanupDue` dello scope.
+        await saveScope(conv, { touch: false });
+      }
+    }
+    await setCleanupDue(userId, role, deferred);
+    return deferred ? "deferred" : "done";
   });
 }
 
-/** Pulisce tutte le chat coinvolte; false se una è andata in errore (quelle rimandate contano come fatte: le riprende `cleanupDue`). */
+/** Pulisce le persone coinvolte; false se una è andata in errore (quelle rimandate contano come fatte: le riprende `cleanup_due`). */
 async function cleanMatch(refs: MatchRefs, players: string[], gestori: string[], now: Date): Promise<boolean> {
-  const lists = await Promise.all([...players.map((u) => conversationsOf(u, "player")), ...gestori.map((u) => conversationsOf(u, "gestore"))]);
   let ok = true;
-  for (const id of lists.flat()) {
+  for (const [u, role] of [...players.map((u) => [u, "player"] as const), ...gestori.map((u) => [u, "gestore"] as const)]) {
     try {
-      await cleanConversation(id, refs, now);
+      await cleanPerson(u, role, refs, now);
     } catch (err) {
       ok = false;
-      console.error("[agent] session cleanup failed for conversation", id, (err as Error).message);
+      console.error("[agent] session cleanup failed for", role, u, (err as Error).message);
     }
   }
   return ok;
 }
 
-/** Le chat rimandate: stesso lavoro senza spurgo (già fatto). */
+/** Le persone rimandate (e le memorie da azzerare): stesso lavoro senza spurgo (già fatto). Anche lo stato salvato prima di D76 (`cleanupDue` nello scope). */
 async function retryDue(now: Date, only?: CleanupFilter): Promise<void> {
   if (only && !only.userIds) return;
-  const rows = await db
-    .select({ id: schema.conversations.id })
+  const memories = await db
+    .select({ userId: schema.agentMemories.userId, role: schema.agentMemories.role })
+    .from(schema.agentMemories)
+    .where(and(or(eq(schema.agentMemories.cleanupDue, true), eq(schema.agentMemories.resetDue, true)), only?.userIds ? inArray(schema.agentMemories.userId, only.userIds) : undefined))
+    .orderBy(asc(schema.agentMemories.updatedAt))
+    .limit(200);
+  const old = await db
+    .select({ userId: schema.conversations.userId, role: schema.conversations.role })
     .from(schema.conversations)
-    .where(and(sql`${schema.conversations.scope} -> 'agent' ->> 'cleanupDue' = 'true'`, only?.userIds ? inArray(schema.conversations.userId, only.userIds) : undefined))
+    .where(and(sql`${schema.conversations.scope} -> 'agent' ->> 'cleanupDue' = 'true'`, isNotNull(schema.conversations.userId), only?.userIds ? inArray(schema.conversations.userId, only.userIds) : undefined))
     .orderBy(asc(schema.conversations.lastActivityAt))
     .limit(200);
-  for (const r of rows) {
+  const seen = new Set<string>();
+  for (const r of [...memories, ...old]) {
+    if (!r.userId || (r.role !== "player" && r.role !== "gestore")) continue;
+    const key = `${r.userId}:${r.role}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     try {
-      await cleanConversation(r.id, null, now);
+      await cleanPerson(r.userId, r.role, null, now);
     } catch (err) {
-      console.error("[agent] session cleanup retry failed for conversation", r.id, (err as Error).message);
+      console.error("[agent] session cleanup retry failed for", key, (err as Error).message);
     }
   }
 }

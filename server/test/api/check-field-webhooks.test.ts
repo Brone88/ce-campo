@@ -394,7 +394,7 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
   const lastSent = (list: Array<{ to?: string; chatId?: string; text: string }>, to: string) => list.filter((m) => (m.to ?? m.chatId) === to).map((m) => m.text);
   const notesOf = async (externalKey: string) => {
     const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, externalKey));
-    return ((c?.scope as { agent?: { notes?: string[] } } | undefined)?.agent?.notes ?? []) as string[];
+    return ((c?.scope as { agent?: { chatNotes?: string[] } } | undefined)?.agent?.chatNotes ?? []) as string[];
   };
   const OTHER_NOTE = (code: string) => `(Il gestore ha scelto "Altro" per la prenotazione #${code} e gli è stato chiesto il motivo e se si può giocare lo stesso: il suo prossimo messaggio risponde. Se non si può giocare usa cancel_booking con reason other e il motivo in details; se si può giocare usa add_booking_note con il motivo. Se non è chiaro, chiediglielo.)`;
 
@@ -480,7 +480,7 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
   const WHAT_CHANGED = "Che cosa è cambiato? Puoi avvisare il giocatore di un problema o annullare la prenotazione. Scrivimelo.";
   const lastNoticeOf = async (key: string) => {
     const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, key));
-    return (c?.scope as { agent?: { lastNotice?: { kind: string; bookingId?: string }; notes?: string[]; last?: { options: unknown[] } } } | undefined)?.agent;
+    return (c?.scope as { agent?: { lastNotice?: { kind: string; bookingId?: string }; chatNotes?: string[]; last?: { options: unknown[] } } } | undefined)?.agent;
   };
 
   it("WhatsApp: la risposta a una verifica registra l'avviso della prenotazione; cfl: risponde con la domanda fissa (nessun bottone), lastNotice sulla prenotazione e nota; cfr:o resta vivo", async () => {
@@ -495,7 +495,7 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
     const agent = (await lastNoticeOf(x.phone))!;
     expect(agent.lastNotice).toMatchObject({ kind: "booking.notice", bookingId: x.b.id });
     expect(agent.last?.options).toEqual([]);
-    expect(agent.notes!.some((n) => n.includes("Segnala variazione") && n.includes(`#${x.b.code}`))).toBe(true);
+    expect(agent.chatNotes!.some((n) => n.includes("Segnala variazione") && n.includes(`#${x.b.code}`))).toBe(true);
     expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
     // i vecchi messaggi hanno ancora i bottoni dei motivi: gli handler restano
     await wa(x.phone, `cfr:${x.b.id}:o`);

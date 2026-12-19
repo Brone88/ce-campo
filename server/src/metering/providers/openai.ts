@@ -76,12 +76,18 @@ export async function createResponse(params: ResponsesParams, options?: RequestO
   return response as { id: string; output?: any[]; output_text?: string; usage?: ResponseUsageLike };
 }
 
-/** Cancella la conversazione lato OpenAI (best effort: un errore non deve bloccare il reset). */
-export async function deleteConversation(id: string): Promise<void> {
+/**
+ * Cancella la conversazione lato OpenAI. Vero se non c'è più (cancellata ora o già assente, 404): solo allora chi la tiene può
+ * dimenticarne l'id. Mai un'eccezione: un errore non deve bloccare il reset, e l'id resta da riprovare.
+ */
+export async function deleteConversation(id: string): Promise<boolean> {
   try {
-    await getClient().conversations.delete(id);
+    await getClient().conversations.delete(id, { timeout: 5000, maxRetries: 0 });
+    return true;
   } catch (e) {
+    if ((e as { status?: number }).status === 404) return true;
     console.error("[openai] conversation delete failed:", (e as Error).message);
+    return false;
   }
 }
 
@@ -98,18 +104,21 @@ export async function createConversation(metadata: Record<string, string>, optio
   return conversation.id;
 }
 
+/** Elemento da aggiungere a una conversazione: un messaggio (anche di sistema) o l'esito di uno strumento rimasto senza risposta. */
+export type ConversationItem = { role: "user" | "assistant" | "system"; text: string } | { type: "function_call_output"; callId: string; output: string };
+
 /**
- * Aggiunge messaggi (utente/assistente) a una conversazione esistente senza far girare il modello:
+ * Aggiunge elementi a una conversazione esistente senza far girare il modello:
  * serve a raccontargli i turni eseguiti in modo deterministico.
  */
-export async function addConversationItems(
-  conversationId: string,
-  items: Array<{ role: "user" | "assistant"; text: string }>,
-  options?: RequestOptions,
-): Promise<void> {
+export async function addConversationItems(conversationId: string, items: ConversationItem[], options?: RequestOptions): Promise<void> {
   const list = await getClient().conversations.items.create(conversationId, {
-    items: items.map((i) => ({ type: "message" as const, role: i.role, content: i.text })),
-  }, options);
+    items: items.map((i) =>
+      "callId" in i
+        ? { type: "function_call_output" as const, call_id: i.callId, output: i.output }
+        : { type: "message" as const, role: i.role, content: i.text },
+    ),
+  } as never, options);
   await recordUsage({
     provider: "openai",
     metric: "conversation_items_create",

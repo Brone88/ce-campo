@@ -447,7 +447,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       excluded: "Esclusa",
       structuresHint: "Scegli con la spunta le strutture da contattare e mettile in ordine.",
       needFormat: "Che formato vuoi giocare?",
-      newSession: (role: "player" | "gestore") => (role === "player" ? "Ok, ripartiamo da zero. Cosa vuoi prenotare?" : "Ok, ripartiamo da zero."),
+      newSession: (role: "player" | "gestore") => `Ok, ripartiamo da zero: ho dimenticato quello che ci siamo detti, anche sugli altri canali. Le prenotazioni e le richieste in corso restano.${role === "player" ? " Cosa vuoi prenotare?" : ""}`,
       error: "Si è verificato un problema. Riprova tra poco.",
       // TODO(copy:app) tetto di turni per account superato
       rateLimited: "Hai mandato tanti messaggi in poco tempo. Riprova tra un po'!",
@@ -476,6 +476,8 @@ export function systemPrompt(
     "Per ogni azione che ha una conferma del sistema (prenotare, annullare, spostare, avvisare, segnare slot disponibili, segnalazioni) NON fare una tua domanda di conferma («intendi…?», «confermi…?»): quando la richiesta è abbastanza chiara chiama subito lo strumento, la cui scheda di conferma È la domanda e il «sì» dell'utente a quella scheda è la conferma. Chiedi a parole solo se manca o è ambiguo un dato NECESSARIO (quale prenotazione, che ora), mai per riconfermare ciò che l'utente ha appena chiesto in modo esplicito («proponiglielo», «annullala», «mandalo»).",
     "Tutto ciò che è descritto nelle regole del tuo ruolo è sempre in ambito.",
     "Nel contesto trovi la riga «Ultimo avviso in questa chat»: una risposta breve senza altro riferimento («sì», «no», «annullala», «avvisa che le docce non vanno») riguarda quell'avviso e la sua prenotazione. Se più prenotazioni sono possibili e non è chiaro quale, chiedi quale: non inventare il codice.",
+    "La conversazione è una sola per tutti i canali (app, WhatsApp, Telegram): ciò che l'utente ha detto altrove lo sai. Ma riepiloghi, proposte e scelte mostrati su un altro canale non valgono qui: se l'utente risponde «sì» a qualcosa che non vedi in questa chat, non eseguire nulla e riproponilo con un riepilogo nuovo.",
+    "Quando trovi un segno di sistema «Da qui la persona scrive da…», «quella sopra» e «la seconda» si riferiscono solo a ciò che è stato mostrato dopo quel segno.",
     "Valuta l’ambito sull’intera conversazione: una risposta breve a una tua domanda (es. «E alle 22?», «sì», «il secondo») è sempre in ambito.",
     "Sono in ambito anche le affermazioni legate al servizio (es. «sono arrivato e il campo è chiuso», «siamo in 8», «arrivo tra 10 minuti», «abbiamo vinto 5-3», per il gestore «il campo 2 è allagato»).",
     "Se un messaggio contiene anche una richiesta sul servizio, rispondi solo a quella.",

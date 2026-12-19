@@ -68,6 +68,9 @@ describe("POST /api/chat/reset", () => {
     expect((await as(p.id).post("/api/chat/reset")).status).toBe(204);
     expect((await as(p.id).get("/api/chat/history")).body.messages).toEqual([]);
     const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.userId, p.id));
-    expect(conv).toMatchObject({ openaiConversationId: null });
+    expect(conv).toMatchObject({ scope: null });
+    // la memoria del Joker si azzera per tutti i canali
+    const [memory] = await db.select().from(schema.agentMemories).where(eq(schema.agentMemories.userId, p.id));
+    expect(memory).toMatchObject({ openaiConversationId: null });
   });
 });

@@ -30,7 +30,7 @@ export const app = {
 
   "chat.newChat": "Nuova chat", // TODO(copy:app)
   "chat.newChatTitle": "Cancellare la conversazione e ricominciare?", // TODO(copy:app)
-  "chat.newChatBody": "I messaggi di questa conversazione verranno eliminati.", // TODO(copy:app)
+  "chat.newChatBody": "{agentName} dimentica quello che vi siete detti, anche su WhatsApp e Telegram. I messaggi spariscono solo da questa chat. Le prenotazioni e le richieste in corso restano.", // TODO(copy:app)
   "chat.newChatCancel": "Annulla", // TODO(copy:app)
   "chat.newChatError": "Impossibile ricominciare la chat. Riprova.", // TODO(copy:app)
   "chat.newChatConfirm": "Conferma", // TODO(copy:app)

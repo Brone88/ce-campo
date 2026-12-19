@@ -112,16 +112,18 @@ describe.skipIf(!hasDb)("posizione del giocatore e nuova sessione", () => {
     expect(fake.remaining()).toBe(0);
   });
 
-  it("resetConversation: cancella messaggi, scope e openaiConversationId (la riga resta)", async () => {
+  it("resetConversation: cancella messaggi e scope di UNA chat (la riga resta, la memoria del Joker no)", async () => {
     const p = await w.player();
     fakeOpenAI([() => ({ text: "Ciao!" })]);
     const r = await say(p.id, "ciao");
     const convId = r.conversationId;
     const read = async () => (await db.select().from(schema.conversations).where(eq(schema.conversations.id, convId)))[0]!;
-    expect((await read()).openaiConversationId).toBeTruthy();
+    const memory = async () => (await db.select().from(schema.agentMemories).where(eq(schema.agentMemories.userId, p.id)))[0];
+    expect((await memory())!.openaiConversationId).toBeTruthy();
     expect(await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, convId))).toHaveLength(2);
     await resetConversation(convId);
-    expect(await read()).toMatchObject({ scope: null, openaiConversationId: null });
+    expect(await read()).toMatchObject({ scope: null });
+    expect((await memory())!.openaiConversationId).toBeTruthy();
     expect(await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, convId))).toHaveLength(0);
   });
 
@@ -132,10 +134,10 @@ describe.skipIf(!hasDb)("posizione del giocatore e nuova sessione", () => {
     const first = await say(p.id, "ciao", "telegram", key);
     const fake = fakeOpenAI([]);
     const reply = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "/nuova" });
-    expect(reply).toEqual({ text: "Ok, ripartiamo da zero. Cosa vuoi prenotare?" });
+    expect(reply).toEqual({ text: "Ok, ripartiamo da zero: ho dimenticato quello che ci siamo detti, anche sugli altri canali. Le prenotazioni e le richieste in corso restano. Cosa vuoi prenotare?" });
     expect(fake.remaining()).toBe(0);
     const msgs = await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, first.conversationId));
-    expect(msgs.map((m) => [m.role, m.text])).toEqual([["assistant", "Ok, ripartiamo da zero. Cosa vuoi prenotare?"]]);
+    expect(msgs.map((m) => [m.role, m.text])).toEqual([["assistant", "Ok, ripartiamo da zero: ho dimenticato quello che ci siamo detti, anche sugli altri canali. Le prenotazioni e le richieste in corso restano. Cosa vuoi prenotare?"]]);
   });
 
   it("resetChat senza conferma lascia la cronologia vuota", async () => {
@@ -172,6 +174,6 @@ describe.skipIf(!hasDb)("posizione del giocatore e nuova sessione", () => {
   it("/nuova: il gestore riceve una conferma neutra", async () => {
     const s = await w.structure();
     const r = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "telegram", externalKey: "g-nuova", input: { text: "/nuova" } });
-    expect(r.plainText).toBe("Ok, ripartiamo da zero.");
+    expect(r.plainText).toBe("Ok, ripartiamo da zero: ho dimenticato quello che ci siamo detti, anche sugli altri canali. Le prenotazioni e le richieste in corso restano.");
   });
 });

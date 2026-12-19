@@ -630,9 +630,10 @@ export async function cancelOwnBooking(t: TurnCtx, bookingRef: string, extra: { 
   if (nb) t.widgets.push(bookingCard(t, nb));
   if (r.status === "cancelled") {
     note(t, `Il giocatore ha annullato la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}) e la struttura è stata avvisata.`);
-    // le altre chat del giocatore perdono le azioni su questa prenotazione (questa è già pulita e si salva col turno)
-    const { recordBookingCancelledByPlayer } = await import("./orchestrator");
-    await recordBookingCancelledByPlayer(t.user.id, b.id, "chat", `${t.conv.channel}:${t.conv.externalKey}`).catch((e) => console.error("[agent] cancel cleanup failed:", (e as Error).message));
+    // le altre chat del giocatore perdono le azioni su questa prenotazione (questa è già pulita e si salva col turno). Siamo dentro la coda
+    // della persona: la versione interna, senza coda (una seconda `enqueue` qui aspetterebbe per sempre il turno stesso)
+    const { retireBookingInOtherChats } = await import("./orchestrator");
+    await retireBookingInOtherChats(t.user.id, b.id, t.conv.id).catch((e) => console.error("[agent] cancel cleanup failed:", (e as Error).message));
   }
   return { ok: true, text: t.c.text.bookingCancelledByPlayer };
 }

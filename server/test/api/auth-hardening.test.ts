@@ -255,6 +255,28 @@ describe("account registrato con l'email di un altro", () => {
     expect((await userOf(u.id)).phoneE164).toBe(phone);
   });
 
+  it("il reset azzera ciò che il Joker ricorda: memoria da azzerare, messaggi e stato delle chat spariscono (D76); con l'email verificata resta tutto", async () => {
+    const seed = async (userId: string) => {
+      const [c] = await db.insert(schema.conversations).values({ channel: "pwa", externalKey: `k-${uniq()}`, userId, role: "player", scope: { agent: { proposals: {}, pending: {}, notes: ["dato del precedente"], chatNotes: [] } } }).returning();
+      await db.insert(schema.chatMessages).values({ conversationId: c!.id, role: "user", text: "il mio numero è 333" });
+      await db.insert(schema.agentMemories).values({ userId, role: "player", openaiConversationId: `conv_${uniq()}` });
+      return c!;
+    };
+    const mem = async (userId: string) => (await db.select().from(schema.agentMemories).where(eq(schema.agentMemories.userId, userId)))[0]!;
+    const msgs = async (convId: string) => (await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, convId))).length;
+    const { u } = await hijacked();
+    const c = await seed(u.id);
+    await resetPassword(u.email);
+    expect((await mem(u.id)).resetDue).toBe(true);
+    expect(await msgs(c.id)).toBe(0);
+    expect((await db.select().from(schema.conversations).where(eq(schema.conversations.id, c.id)))[0]!.scope).toBeNull();
+    const { u: owner } = await hijacked({ emailVerifiedAt: new Date() });
+    const oc = await seed(owner.id);
+    await resetPassword(owner.email);
+    expect((await mem(owner.id)).resetDue).toBe(false);
+    expect(await msgs(oc.id)).toBe(1);
+  });
+
   it("Google non attestato messo da chi ha registrato l'account: il reset lo toglie; con l'email verificata resta", async () => {
     const google = (userId: string) => db.select().from(authMethods).where(and(eq(authMethods.userId, userId), eq(authMethods.type, "google")));
     const { u } = await hijacked();

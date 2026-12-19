@@ -243,7 +243,8 @@ describe("payload veri del dominio -> bottoni dei template", () => {
     const { flushPlayerNotices } = await import("../../src/channels/dispatcher");
     await flushPlayerNotices();
     const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, phone));
-    const notes = (conv!.scope as { agent: { notes: string[] } }).agent.notes;
+    // l'avviso è già nella memoria (dall'app): ciò che vale solo su WhatsApp resta una nota di quella chat (D76)
+    const notes = (conv!.scope as { agent: { chatNotes: string[] } }).agent.chatNotes;
     expect(notes.some((n) => n.includes("Offerta forse non recapitata") && n.includes("riproponila"))).toBe(true);
   });
 
@@ -265,9 +266,11 @@ describe("payload veri del dominio -> bottoni dei template", () => {
     const { flushPlayerNotices } = await import("../../src/channels/dispatcher");
     await flushPlayerNotices();
     const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, phone));
-    const scope = conv!.scope as { agent: { notes: string[] }; last?: { options?: { action?: { command?: string } }[] } };
-    expect(scope.agent.notes.some((n) => n.includes("la struttura ha annullato la prenotazione"))).toBe(true);
-    expect(scope.agent.notes.some((n) => n.includes("Offerta forse non recapitata") || n.includes("retry_search"))).toBe(false);
+    const [app] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, p.id));
+    const appNotes = (app!.scope as { agent: { notes: string[] } }).agent.notes;
+    const scope = conv!.scope as { agent: { notes: string[]; chatNotes: string[] }; last?: { options?: { action?: { command?: string } }[] } };
+    expect(appNotes.some((n) => n.includes("la struttura ha annullato la prenotazione"))).toBe(true);
+    expect([...scope.agent.notes, ...scope.agent.chatNotes].some((n) => n.includes("Offerta forse non recapitata") || n.includes("retry_search"))).toBe(false);
     expect(JSON.stringify(scope.last ?? {})).not.toContain("retry_search");
   });
 

@@ -33,6 +33,7 @@ vi.mock("../../src/metering/providers/openai", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/metering/providers/openai")>()),
   deleteConversation: async (id: string) => {
     sent.deletedConversations.push(id);
+    return true;
   },
 }));
 

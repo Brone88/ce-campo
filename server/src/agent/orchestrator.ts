@@ -14,7 +14,7 @@ import type { SearchView } from "../domain";
 import { domainConfig } from "../domain/config";
 import type { NotificationKind } from "../domain/ports";
 import { runInOperation, type OperationContext } from "../metering";
-import { addConversationItems, createConversation, deleteConversation } from "../metering/providers/openai";
+import { addConversationItems, createConversation, type ConversationItem } from "../metering/providers/openai";
 import { MOVE_DECLINE_CONFIRM_TTL_MS, authKeyOf, dropConsumed, executeCommand, moveDeclineGuard } from "./commands";
 import { CLOSURE_COPY, copy, planCopy } from "./copy";
 import { ACTIVE_SEARCH } from "../domain/slots";
@@ -23,13 +23,14 @@ import { buildInstructions } from "./prompt";
 import { dayLabel, euro, hhmm } from "./format";
 import { bookingBriefById, loadAgentUser, moveRequestStillPending, pendingChecks, playerBooking } from "./queries";
 import { clearBlocked, closeConversationSession, currentSession, markBlocked, runInSession, touchSession } from "./sessions";
-import { MAX_NOTES, emptyScope, isFresh, keepLast, addMessage, findConversation, hasNotice, retireConflictActions, dropMoveRequestActions, listMessages, markNotice, newId, loadConversation, peekScope, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type Conv, type NumberedOption, type StoredMessage } from "./state";
+import { MAX_NOTES, emptyScope, isFresh, keepLast, addMessage, findConversation, hasNotice, retireConflictActions, dropMoveRequestActions, listMessages, markNotice, newId, loadConversation, loadConversationById, peekScope, resetConversation, saveScope, type AgentChannel, type AgentScope, type Conv, type NumberedOption, type StoredMessage } from "./state";
 import { openaiTools, callTool } from "./tools";
 import { TranscriptionRefused, reserveTranscription } from "./transcription";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
 import { prefetchNotices } from "./notices";
 import { isAffirmative, isPlainReply, resolveOptionReply } from "./option-reply";
 import { NAME_MAX, PLACE_MAX, cleanLines, cleanText, quoteUntrusted, stripMarks } from "./untrusted";
+import { dropMemory, loadMemory, markNoticeTold, noticeTold, personKey, saveMemoryConversation, setLastChannel, takeNotesFromOtherChats } from "./memory";
 import { bookingCard, completeAccessWidgets, hasAccessWidget, markLegacyAccessWidgets, pruneSpentActions, renderForText, widgetsForModel, noticesForModel, searchWidgets, validateWidgets } from "./widgets";
 
 export const MAX_ROUNDS = 6;
@@ -64,7 +65,11 @@ export interface TurnResult {
 
 const tails = new Map<string, Promise<unknown>>();
 
-/** Serializza i turni della stessa conversazione (coda per canale+chiave). */
+/**
+ * Serializza i turni della stessa PERSONA (coda per `personKey`, D76): la memoria del Joker è una sola, quindi due chat della stessa
+ * persona non girano insieme. Mai un `enqueue` dentro un lavoro già in coda (attesa infinita): ciò che gira dentro un turno usa
+ * le funzioni interne senza coda.
+ */
 export function enqueue<T>(key: string, run: () => Promise<T>): Promise<T> {
   const prev = tails.get(key) ?? Promise.resolve();
   const current = prev.catch(() => undefined).then(run);
@@ -146,29 +151,29 @@ export interface HandleTurnParams {
 }
 
 export function handleTurn(p: HandleTurnParams): Promise<TurnResult> {
-  return enqueue(`${p.channel}:${p.externalKey}`, () => runTurn(p));
+  return enqueue(personKey(p.userId), () => runTurn(p));
 }
 
 /** Comando testuale «/nuova»: riparte da una conversazione vuota (stesso effetto del pulsante della PWA). */
 const NEW_SESSION = /^\/nuova$/i;
 
 /**
- * Nuova sessione: cancella messaggi e stato della conversazione. Passa dalla stessa coda dei turni, cosi un turno in
- * corso non riscrive lo stato dopo la cancellazione. Con `confirm` lascia il solo messaggio di conferma dell'assistente.
+ * Nuova sessione: cancella messaggi e stato di QUESTA chat e azzera la memoria del Joker per tutti i canali (D76): le altre chat
+ * tengono messaggi, bozza, riepilogo e pulsanti. Passa dalla stessa coda dei turni, cosi un turno in corso non riscrive lo stato
+ * dopo la cancellazione. Con `confirm` lascia il solo messaggio di conferma dell'assistente.
  */
 export function resetChat(p: { userId: string; role: "player" | "gestore"; channel: AgentChannel; externalKey: string; confirm?: boolean }): Promise<TurnResult> {
-  return enqueue(`${p.channel}:${p.externalKey}`, () => runReset(p));
+  return enqueue(personKey(p.userId), () => runReset(p));
 }
 
 async function runReset(p: { userId: string; role: "player" | "gestore"; channel: AgentChannel; externalKey: string; confirm?: boolean }): Promise<TurnResult> {
   const user = await loadAgentUser(p.userId, p.role);
   if (!user) throw Object.assign(new Error("user_not_found"), { status: 404 });
-  const conv = await loadConversation(p.channel, p.externalKey, user);
-  const remoteId = conv.openaiConversationId;
+  const conv = await loadConversation(p.channel, p.externalKey, user, { inQueue: true });
   // la sessione si chiude PRIMA di cancellare il testo (la fase D la classifica da qui)
   await closeConversationSession(conv.id, "reset");
   await resetConversation(conv.id);
-  if (remoteId) await deleteConversation(remoteId);
+  await dropMemory(user.id, user.role, { scopes: [conv.scope] });
   const messages: StoredMessage[] = [];
   let plainText = "";
   if (p.confirm) {
@@ -184,7 +189,7 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
   if ("text" in p.input && NEW_SESSION.test(p.input.text.trim())) return runReset({ ...p, confirm: true });
   const user = await loadAgentUser(p.userId, p.role);
   if (!user) throw Object.assign(new Error("user_not_found"), { status: 404 });
-  const conv = await loadConversation(p.channel, p.externalKey, user);
+  const conv = await loadConversation(p.channel, p.externalKey, user, { inQueue: true });
   // sessione dell'utente (docs/07, #72): aperta o proseguita qui, dentro la coda dei turni; i consumi del turno ne fanno parte
   let sessionId: string | undefined;
   try {
@@ -428,14 +433,27 @@ async function tellModel(t: TurnCtx, label: string, modelText: string): Promise<
   const user = cleanLines(label).trim();
   const assistant = modelText.trim() || t.notes.join(" ").trim();
   if (!user) return;
-  const items: Array<{ role: "user" | "assistant"; text: string }> = [{ role: "user", text: user }];
-  if (assistant) items.push({ role: "assistant", text: assistant });
   try {
     const conversation = await ensureOpenAIConversation(t, SIDE_CALL);
+    const items: ConversationItem[] = [...(await channelSign(t)), { role: "user", text: user }];
+    if (assistant) items.push({ role: "assistant", text: assistant });
     await t.meter.run(() => addConversationItems(conversation, items, SIDE_CALL));
+    await setLastChannel(t.user.id, t.user.role, t.channel);
   } catch (e) {
     console.error("[agent] conversation items failed:", (e as Error).message);
   }
+}
+
+const CHANNEL_NAMES: Record<AgentChannel, string> = { pwa: "l'app", whatsapp: "WhatsApp", telegram: "Telegram" };
+
+/**
+ * Il segno di cambio canale (D76): un elemento di sistema prima del messaggio, solo se la persona scriveva da un altro canale.
+ * La prima volta si registra soltanto il canale. Il canale si aggiorna dopo che il messaggio è entrato (`setLastChannel`).
+ */
+async function channelSign(t: TurnCtx): Promise<Array<{ role: "system"; text: string }>> {
+  const m = await loadMemory(t.user.id, t.user.role);
+  if (!m.lastChannel || m.lastChannel === t.channel) return [];
+  return [{ role: "system", text: `[Da qui la persona scrive da ${CHANNEL_NAMES[t.channel]}. Riepiloghi, proposte e scelte mostrati su altri canali non valgono qui.]` }];
 }
 
 /**
@@ -618,7 +636,7 @@ function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, 
  *   dove un «sì»/«no» scritto ha un significato (campo disponibile, verifica, alternative), si registrano azioni silenziose.
  * - Il modello lo vede in ogni caso: conversazione OpenAI (solo dentro un'operazione del dispatcher) o `notes`.
  *
- * Passa dalla coda dei turni (`enqueue`, chiave `canale:chiave`) così non si intreccia con un turno in corso. È valido perché
+ * Passa dalla coda dei turni (`enqueue`, chiave `personKey`) così non si intreccia con un turno in corso. È valido perché
  * il dispatcher gira nel processo del server, senza repliche: con più istanze servirebbe un lock condiviso.
  * Una chat che ha già l'esito (chiavi in `scope.noticeKeys`) non lo ripete. Gli errori non fermano il dispatcher.
  */
@@ -634,9 +652,42 @@ export async function recordNotice(p: NoticeInput): Promise<void> {
     if (!externalKey) return;
     const payload = await withBookingFacts(!p.payload.bookingId && p.bookingId ? { ...p.payload, bookingId: p.bookingId } : p.payload, p.bookingId);
     const keys = noticeKeysOf(p, payload);
-    await enqueue(`${p.deliveredOn.channel}:${externalKey}`, () => recordInConversation(user, { channel: p.deliveredOn.channel, externalKey }, { ...p, payload }, keys));
+    await enqueue(personKey(user.id), () => recordInConversation(user, { channel: p.deliveredOn.channel, externalKey }, { ...p, payload }, keys));
   } catch (e) {
     console.error("[agent] notice failed:", (e as Error)?.message);
+  }
+}
+
+/** Le chat del giocatore, la più recente per prima (il canale più vivo). */
+async function playerChats(userId: string): Promise<Array<{ id: string }>> {
+  return db
+    .select({ id: schema.conversations.id })
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.userId, userId), eq(schema.conversations.role, "player")))
+    .orderBy(desc(schema.conversations.lastActivityAt));
+}
+
+/**
+ * Ritira in tutte le chat del giocatore (salvo `exceptConvId`) le azioni e le proposte su `bookingId`; la nota per il modello è generale
+ * e va nella sola chat più recente (la raccoglie la prima chat che parla col modello). Un errore su una chat non ferma le altre.
+ * Senza coda: da chiamare dentro la coda della persona (un turno, o il lavoro delle funzioni pubbliche qui sotto).
+ */
+async function retireInPlayerChats(userId: string, bookingId: string, opts: { note?: string; exceptConvId?: string; label: string }): Promise<void> {
+  const rows = await playerChats(userId);
+  let noted = false;
+  for (const r of rows) {
+    if (r.id === opts.exceptConvId) continue;
+    try {
+      const conv = await loadConversationById(r.id);
+      if (!conv) continue;
+      retireConflictActions(conv.scope, bookingId);
+      const addNote = !!opts.note && !noted;
+      if (addNote) conv.scope.notes = [...conv.scope.notes, opts.note!];
+      await saveScope(conv);
+      if (addNote) noted = true;
+    } catch (e) {
+      console.error(`[agent] ${opts.label} failed:`, (e as Error).message);
+    }
   }
 }
 
@@ -647,51 +698,37 @@ export async function recordNotice(p: NoticeInput): Promise<void> {
 export async function recordConflictClosed(userId: string, bookingId: string, how: "page" | "auto"): Promise<void> {
   const user = await loadAgentUser(userId, "player");
   if (!user) return;
-  const rows = await db
-    .select({ channel: schema.conversations.channel, externalKey: schema.conversations.externalKey, role: schema.conversations.role })
-    .from(schema.conversations)
-    .where(and(eq(schema.conversations.userId, userId), eq(schema.conversations.role, "player")));
   const modelNote =
     how === "page"
       ? `La prenotazione ${bookingId} è stata annullata dalla pagina della prenotazione (il giocatore non ha autorizzato nessuna alternativa). Se risponde sì a riprovare, proponi un altro orario con le stesse strutture, alternatives «none».`
       : `La prenotazione ${bookingId} è stata annullata in automatico all'orario di inizio: il giocatore non ha risposto al problema segnalato. Se ne parla, proponi di riprovare con un altro orario, con le stesse strutture, alternatives «none».`;
-  await Promise.allSettled(
-    rows.map((r) =>
-      enqueue(`${r.channel}:${r.externalKey}`, async () => {
-        const conv = await loadConversation(r.channel as AgentChannel, r.externalKey, user);
-        retireConflictActions(conv.scope, bookingId);
-        conv.scope.notes = [...conv.scope.notes, modelNote];
-        await saveScope(conv);
-      }).catch((e) => console.error("[agent] conflict closure note failed:", (e as Error).message)),
-    ),
-  );
+  await enqueue(personKey(user.id), async () => {
+    await loadMemory(user.id, user.role, { drop: true });
+    await retireInPlayerChats(userId, bookingId, { note: modelNote, label: "conflict closure note" });
+  });
 }
 
 /**
- * Il giocatore ha annullato la prenotazione (pagina o chat): in ogni sua chat (salvo `exceptKey`, la chat del turno in corso,
- * che si ripulisce da sola) escono proposte e azioni in sospeso su di essa e il modello ne trova la nota. Nessun messaggio.
+ * Il giocatore ha annullato la prenotazione dalla pagina: in ogni sua chat escono proposte e azioni in sospeso su di essa e il modello
+ * ne trova la nota. Nessun messaggio. (Dalla chat vale `retireBookingInOtherChats`, dentro il turno.)
  */
-export async function recordBookingCancelledByPlayer(userId: string, bookingId: string, how: "page" | "chat", exceptKey?: string): Promise<void> {
+export async function recordBookingCancelledByPlayer(userId: string, bookingId: string, how: "page" | "chat"): Promise<void> {
   const user = await loadAgentUser(userId, "player");
   if (!user) return;
-  const rows = await db
-    .select({ channel: schema.conversations.channel, externalKey: schema.conversations.externalKey })
-    .from(schema.conversations)
-    .where(and(eq(schema.conversations.userId, userId), eq(schema.conversations.role, "player")));
   const [bk] = await db.select({ code: schema.bookings.code }).from(schema.bookings).where(eq(schema.bookings.id, bookingId));
   const modelNote = `La prenotazione ${bk?.code ?? ""} è stata annullata dal giocatore${how === "page" ? " dalla pagina della prenotazione" : ""}: la struttura è stata avvisata e non c'è altro da fare. Non proporre di annullarla di nuovo.`;
-  await Promise.allSettled(
-    rows
-      .filter((r) => `${r.channel}:${r.externalKey}` !== exceptKey)
-      .map((r) =>
-        enqueue(`${r.channel}:${r.externalKey}`, async () => {
-          const conv = await loadConversation(r.channel as AgentChannel, r.externalKey, user);
-          retireConflictActions(conv.scope, bookingId);
-          conv.scope.notes = [...conv.scope.notes, modelNote];
-          await saveScope(conv);
-        }).catch((e) => console.error("[agent] booking cancellation note failed:", (e as Error).message)),
-      ),
-  );
+  await enqueue(personKey(user.id), async () => {
+    await loadMemory(user.id, user.role, { drop: true });
+    await retireInPlayerChats(userId, bookingId, { note: modelNote, label: "booking cancellation note" });
+  });
+}
+
+/**
+ * Il giocatore ha annullato la prenotazione CHIEDENDOLO in chat: giriamo già dentro il suo turno (e nella sua coda), quindi qui niente
+ * coda. Le altre chat perdono le azioni su di essa, nessuna nota (il turno stesso entra in memoria); questa chat si ripulisce da sola.
+ */
+export async function retireBookingInOtherChats(userId: string, bookingId: string, exceptConvId: string): Promise<void> {
+  await retireInPlayerChats(userId, bookingId, { exceptConvId, label: "booking cancellation cleanup" });
 }
 
 /**
@@ -700,21 +737,12 @@ export async function recordBookingCancelledByPlayer(userId: string, bookingId: 
 export async function recordBookingRetried(userId: string, bookingId: string): Promise<void> {
   const user = await loadAgentUser(userId, "player");
   if (!user) return;
-  const rows = await db
-    .select({ channel: schema.conversations.channel, externalKey: schema.conversations.externalKey })
-    .from(schema.conversations)
-    .where(and(eq(schema.conversations.userId, userId), eq(schema.conversations.role, "player")));
   const [bk] = await db.select({ code: schema.bookings.code }).from(schema.bookings).where(eq(schema.bookings.id, bookingId));
-  await Promise.allSettled(
-    rows.map((r) =>
-      enqueue(`${r.channel}:${r.externalKey}`, async () => {
-        const conv = await loadConversation(r.channel as AgentChannel, r.externalKey, user);
-        retireConflictActions(conv.scope, bookingId);
-        conv.scope.notes = [...conv.scope.notes, `Dalla pagina della prenotazione il giocatore ha già avviato la ricerca di un altro campo alla stessa ora (prenotazione ${bk?.code ?? bookingId}): non rifarla.`];
-        await saveScope(conv);
-      }).catch((e) => console.error("[agent] retry note failed:", (e as Error).message)),
-    ),
-  );
+  const note = `Dalla pagina della prenotazione il giocatore ha già avviato la ricerca di un altro campo alla stessa ora (prenotazione ${bk?.code ?? bookingId}): non rifarla.`;
+  await enqueue(personKey(user.id), async () => {
+    await loadMemory(user.id, user.role, { drop: true });
+    await retireInPlayerChats(userId, bookingId, { note, label: "retry note" });
+  });
 }
 
 /**
@@ -729,8 +757,9 @@ export async function recordFormSearch(userId: string, search: SearchView): Prom
   // la ricerca ancora viva entra anche in chat, come quelle avviate scrivendo (Trello #129): le sole schede, senza testo né
   // intestazione; una prenotata subito arriva con l'avviso «player.booked», una chiusa subito resta solo nota
   const live = (search.status === "SEARCHING" || search.status === "OPTIONS_AVAILABLE") && !search.bookingId;
-  await enqueue(`pwa:${userId}`, async () => {
-    const conv = live ? await loadConversation("pwa", userId, user) : await findConversation("pwa", userId, userId);
+  await enqueue(personKey(user.id), async () => {
+    await loadMemory(user.id, user.role, { drop: true });
+    const conv = live ? await loadConversation("pwa", userId, user, { inQueue: true }) : await findConversation("pwa", userId, userId);
     if (!conv) return;
     const when = `${dayLabel(search.startAt)} alle ${hhmm(search.startAt)}`;
     conv.scope.recap = undefined;
@@ -765,12 +794,13 @@ export async function recordFormSearch(userId: string, search: SearchView): Prom
 export async function armGestoreConflictConfirmation(userId: string, channel: AgentChannel, externalKey: string, p: { bookingId: string; code: string; reason: "already_busy" | "closure" | "other"; details?: string }): Promise<void> {
   const user = await loadAgentUser(userId, "gestore");
   if (!user) return;
-  await enqueue(`${channel}:${externalKey}`, async () => {
-    const conv = await loadConversation(channel, externalKey, user);
+  await enqueue(personKey(user.id), async () => {
+    const conv = await loadConversation(channel, externalKey, user, { inQueue: true });
     const t = makeTurn({ user, channel, conv });
     const yes = t.act("Annulla la prenotazione", "primary", "conflict_report", { bookingId: p.bookingId, reason: p.reason, ...(p.details ? { details: p.details } : {}), confirm: true }, { yes: true });
     conv.scope.last = { options: [{ n: 0, silent: true, actionId: yes.id, label: "Annulla la prenotazione", yes: true }] };
-    conv.scope.notes = [...conv.scope.notes, `(Il gestore ha chiesto di annullare la prenotazione #${p.code.replace(/^#/, "")} (motivo ${p.reason}${p.details ? `: ${cleanText(p.details)}` : ""}) ed è in attesa di conferma. Se risponde sì chiama cancel_booking con booking ${p.code} e reason ${p.reason}; altrimenti non annullare nulla.)`];
+    // nota legata alla chat: la conferma armata vale solo qui
+    conv.scope.chatNotes = [...conv.scope.chatNotes, `(Il gestore ha chiesto di annullare la prenotazione #${p.code.replace(/^#/, "")} (motivo ${p.reason}${p.details ? `: ${cleanText(p.details)}` : ""}) ed è in attesa di conferma. Se risponde sì chiama cancel_booking con booking ${p.code} e reason ${p.reason}; altrimenti non annullare nulla.)`];
     await saveScope(conv);
   });
 }
@@ -782,12 +812,12 @@ export async function armGestoreConflictConfirmation(userId: string, channel: Ag
 export async function recordGestoreVariationPrompt(userId: string, channel: AgentChannel, externalKey: string, p: { bookingId: string; code: string }): Promise<void> {
   const user = await loadAgentUser(userId, "gestore");
   if (!user) return;
-  await enqueue(`${channel}:${externalKey}`, async () => {
-    const conv = await loadConversation(channel, externalKey, user);
+  await enqueue(personKey(user.id), async () => {
+    const conv = await loadConversation(channel, externalKey, user, { inQueue: true });
     conv.scope.lastNotice = { kind: "booking.notice", bookingId: p.bookingId, at: new Date().toISOString() };
     // niente azioni silenziose né conferme armate prima: il prossimo messaggio descrive la variazione
     conv.scope.last = { options: [] };
-    conv.scope.notes = [...conv.scope.notes, `(Il gestore ha toccato «Segnala variazione» sulla prenotazione #${p.code.replace(/^#/, "")} e ha ricevuto la domanda «Che cosa è cambiato?»: il suo prossimo messaggio parla di quella prenotazione. Può avvisare il giocatore di un problema che non impedisce di giocare (add_booking_note) o annullare la prenotazione (cancel_booking); con «altro» chiedi il motivo e se impedisce di giocare.)`].slice(-MAX_NOTES);
+    conv.scope.chatNotes = [...conv.scope.chatNotes, `(Il gestore ha toccato «Segnala variazione» sulla prenotazione #${p.code.replace(/^#/, "")} e ha ricevuto la domanda «Che cosa è cambiato?»: il suo prossimo messaggio parla di quella prenotazione. Può avvisare il giocatore di un problema che non impedisce di giocare (add_booking_note) o annullare la prenotazione (cancel_booking); con «altro» chiedi il motivo e se impedisce di giocare.)`].slice(-MAX_NOTES);
     await saveScope(conv);
   });
 }
@@ -795,10 +825,11 @@ export async function recordGestoreVariationPrompt(userId: string, channel: Agen
 export async function recordGestoreNote(userId: string, channel: AgentChannel, externalKey: string, note: string): Promise<void> {
   const user = await loadAgentUser(userId, "gestore");
   if (!user) return;
-  await enqueue(`${channel}:${externalKey}`, async () => {
-    const conv = await loadConversation(channel, externalKey, user);
-    if (conv.scope.notes.includes(note)) return;
-    conv.scope.notes = [...conv.scope.notes, note];
+  await enqueue(personKey(user.id), async () => {
+    const conv = await loadConversation(channel, externalKey, user, { inQueue: true });
+    // nota legata alla chat («il suo prossimo messaggio risponde»): la legge solo questa
+    if (conv.scope.chatNotes.includes(note)) return;
+    conv.scope.chatNotes = [...conv.scope.chatNotes, note].slice(-MAX_NOTES);
     await saveScope(conv);
   });
 }
@@ -821,8 +852,10 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
     .limit(1);
   // loadConversation azzererebbe lo stato di una chat con altro ruolo/utente; una chat mancante si crea
   if (row && (row.role !== user.role || row.userId !== user.id)) return;
-  const conv = await loadConversation(tg.channel, tg.externalKey, user);
+  const conv = await loadConversation(tg.channel, tg.externalKey, user, { inQueue: true });
   if (keys.some((k) => hasNotice(conv.scope, k))) return;
+  // il messaggio visibile lo decidono le chiavi della chat (sopra); se raccontarlo al modello lo decide la memoria unica (D76)
+  const told = await noticeTold(user.id, user.role, keys);
   const payload = p.payload;
   const isGestore = user.role === "gestore";
 
@@ -863,17 +896,23 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
       conv.scope.last = { ...keepLast(conv.scope.last, left), ...(left.length ? { carried: true as const } : {}) };
     }
     if (tg.channel !== "pwa") await addMessage(conv.id, "assistant", rendered.text);
-    conv.scope.notes = [...conv.scope.notes, `${modelText} Non è più prenotabile: un «sì» del giocatore non lo riguarda.`].slice(-MAX_NOTES);
+    if (!told) conv.scope.notes = [...conv.scope.notes, `${modelText} Non è più prenotabile: un «sì» del giocatore non lo riguarda.`].slice(-MAX_NOTES);
     for (const k of keys) markNotice(conv.scope, k);
     conv.scope.lastNotice = { kind: p.kind, ...(asStr(payload.searchId) ? { searchId: asStr(payload.searchId) } : {}), ...(optionId ? { optionId } : {}), at: new Date().toISOString() };
     await saveScope(conv);
+    if (!told) await markNoticeTold(user.id, user.role, keys);
     if (tg.channel !== "pwa") bus.publish({ type: "chat.message", userId: user.id, conversationId: conv.id });
     return;
   }
   // senza operazione del dispatcher non si scrive in OpenAI (TurnMeter aprirebbe una `conversation_free`): restano le note
-  const remote = conv.openaiConversationId && p.ctx ? conv.openaiConversationId : null;
-  // senza conversazione OpenAI il modello lo legge dalle note al prossimo turno col modello
-  if (!remote) conv.scope.notes = [...conv.scope.notes, modelText].slice(-MAX_NOTES);
+  const remote = !told && conv.openaiConversationId && p.ctx ? conv.openaiConversationId : null;
+  // senza conversazione OpenAI il modello lo legge dalle note al prossimo turno col modello (già raccontato da un'altra chat: né l'uno né l'altro)
+  const toNotes = !told && !remote;
+  if (toNotes) conv.scope.notes = [...conv.scope.notes, modelText].slice(-MAX_NOTES);
+  // già raccontato altrove, ma qui vale qualcosa in più (un «sì» scritto risponde, un'offerta forse non recapitata): resta una nota di questa chat
+  if (told && tg.channel !== "pwa" && modelText !== noticeModelText(p.kind as Exclude<NotificationKind, "move.fallback_call">, payload, false)) {
+    conv.scope.chatNotes = [...conv.scope.chatNotes, modelText].slice(-MAX_NOTES);
+  }
 
   if (tg.channel === "pwa" && !isGestore) {
     const t = makeTurn({ user, channel: "pwa", conv });
@@ -997,7 +1036,7 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
     const bookingId = asStr(payload.bookingId);
     const arms = ["player.option_available", "player.conflict", "check.request", "gestore.move_request", "player.move_request"].includes(p.kind);
     if (arms && waiting.length) {
-      conv.scope.notes = [...conv.scope.notes, `(c'era in sospeso: ${waiting.join(", ")}. Poi è arrivato un nuovo avviso: se risponde solo «sì» o «no» non sai a quale si riferisce, chiedi quale intende.)`].slice(-MAX_NOTES);
+      conv.scope.chatNotes = [...conv.scope.chatNotes, `(c'era in sospeso: ${waiting.join(", ")}. Poi è arrivato un nuovo avviso: se risponde solo «sì» o «no» non sai a quale si riferisce, chiedi quale intende.)`].slice(-MAX_NOTES);
     } else if (p.kind === "player.option_available" && asStr(payload.searchId) && asStr(payload.optionId)) {
       // «Vuoi prenotare?»: «sì» autorizza questa proposta (conferma esplicita per option_accept), «no» continua la ricerca
       const args = { searchId: asStr(payload.searchId)!, optionId: asStr(payload.optionId)! };
@@ -1044,17 +1083,20 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
   };
   await saveScope(conv);
   bus.publish({ type: "chat.message", userId: user.id, conversationId: conv.id });
+  if (toNotes) await markNoticeTold(user.id, user.role, keys);
 
   if (remote) {
     // direttamente nell'operazione del dispatcher: TurnMeter aprirebbe una `conversation_free` per ogni avviso
     const add = () => addConversationItems(remote, [{ role: "assistant", text: modelText }], SIDE_CALL);
     try {
       await runInOperation(p.ctx!, add);
+      await markNoticeTold(user.id, user.role, keys);
     } catch (e) {
       console.error("[agent] notice conversation items failed:", (e as Error).message);
       // la memoria non è partita: il modello lo leggerà dalle note (ancora dentro la coda del turno)
       conv.scope.notes = [...conv.scope.notes, modelText].slice(-MAX_NOTES);
       await saveScope(conv);
+      await markNoticeTold(user.id, user.role, keys);
     }
   }
 }
@@ -1164,8 +1206,8 @@ export async function disarmGestoreConfirmation(channel: AgentChannel, externalK
   if (row?.role !== "gestore" || !row.userId) return;
   const user = await loadAgentUser(row.userId, "gestore");
   if (!user) return;
-  await enqueue(`${channel}:${externalKey}`, async () => {
-    const conv = await loadConversation(channel, externalKey, user);
+  await enqueue(personKey(user.id), async () => {
+    const conv = await loadConversation(channel, externalKey, user, { inQueue: true });
     const armed = armedConflictOf(conv.scope);
     if (!armed) return;
     delete conv.scope.pending[armed.id];
@@ -1182,7 +1224,7 @@ async function ensureOpenAIConversation(t: TurnCtx, options?: { timeout?: number
   const id = await t.meter.run(() =>
     createConversation({ channel: t.channel, userId: t.user.id, conversationId: t.conv.id }, options),
   );
-  await saveOpenAIConversationId(t.conv, id);
+  await saveMemoryConversation(t.conv, t.user.id, t.user.role, id);
   return id;
 }
 
@@ -1334,45 +1376,85 @@ async function guardedModelTurn(t: TurnCtx, text: string): Promise<string> {
   return modelTurn(t, text);
 }
 
+/** La conversazione OpenAI non c'è più (404) o è rimasta con una chiamata di strumento senza risposta (400): la memoria è da buttare. */
+function isBrokenConversation(e: unknown): boolean {
+  const { status, message } = e as { status?: number; message?: string };
+  return (status === 404 && /conversation/i.test(message ?? "")) || (status === 400 && /tool output|function[_ ]call/i.test(message ?? ""));
+}
+
 async function modelTurn(t: TurnCtx, text: string): Promise<string> {
+  const run = { toolsRan: false };
   try {
-    const conversation = await ensureOpenAIConversation(t);
-    const instructions = await buildInstructions(t);
-    const tools = openaiTools(t.user.role);
-    t.conv.scope.notes = []; // le note sono ora nelle istruzioni
-    let input: unknown[] = [{ role: "user", content: text }];
-    for (let round = 0; round < MAX_ROUNDS; round++) {
-      const res = await t.meter.model({
-        model: env.OPENAI_DELEGATION_MODEL,
-        instructions,
-        conversation,
-        input,
-        tools,
-        parallel_tool_calls: false,
-        truncation: "auto",
-        max_output_tokens: 2500,
-      });
-      const calls = (res.output ?? []).filter((o: { type?: string }) => o.type === "function_call") as Array<{
-        call_id: string;
-        name: string;
-        arguments: string;
-      }>;
-      if (calls.length === 0) return stripMarks(res.output_text ?? "").trim();
-      const outputs: unknown[] = [];
-      for (const c of calls) {
-        const result = await callTool(t, c.name, c.arguments);
-        outputs.push({ type: "function_call_output", call_id: c.call_id, output: JSON.stringify(result) });
-      }
-      input = outputs;
+    // le note generali delle altre chat della persona: le legge questo turno, una volta sola
+    await takeNotesFromOtherChats(t.conv, t.user.id, t.user.role);
+    const { notes, chatNotes } = t.conv.scope;
+    try {
+      return await modelRounds(t, text, run);
+    } catch (e) {
+      if (!isBrokenConversation(e)) throw e;
+      // memoria rotta: si butta; si riprova UNA volta con una conversazione nuova, solo se nessuno strumento è già partito (mai rieseguirli)
+      console.error("[agent] broken conversation, memory dropped:", (e as Error).message);
+      await dropMemory(t.user.id, t.user.role, { scopes: [t.conv.scope] });
+      t.conv.openaiConversationId = null;
+      if (run.toolsRan) throw e;
+      // il modello non le ha ancora lette: le istruzioni del nuovo tentativo le riportano
+      t.conv.scope.notes = notes;
+      t.conv.scope.chatNotes = chatNotes;
+      return await modelRounds(t, text, run);
     }
-    await markBlocked(currentSession()?.sessionId, "agent_error").catch(() => undefined);
-    return t.c.text.error;
   } catch (e) {
     console.error("[agent] model turn failed:", (e as Error).message);
+    if (isBrokenConversation(e)) await dropMemory(t.user.id, t.user.role, { scopes: [t.conv.scope] }).catch(() => undefined);
     await markBlocked(currentSession()?.sessionId, "agent_error").catch(() => undefined);
     const code = (e as { code?: string }).code;
     return code === "not_configured" ? t.c.text.notEnabled : t.c.text.error;
   }
+}
+
+async function modelRounds(t: TurnCtx, text: string, run: { toolsRan: boolean }): Promise<string> {
+  const conversation = await ensureOpenAIConversation(t);
+  const instructions = await buildInstructions(t);
+  const tools = openaiTools(t.user.role);
+  t.conv.scope.notes = []; // le note sono ora nelle istruzioni
+  t.conv.scope.chatNotes = [];
+  let input: unknown[] = [...(await channelSign(t)).map((i) => ({ role: i.role, content: i.text })), { role: "user", content: text }];
+  let last: Array<{ type: "function_call_output"; call_id: string; output: string }> = [];
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const res = await t.meter.model({
+      model: env.OPENAI_DELEGATION_MODEL,
+      instructions,
+      conversation,
+      input,
+      tools,
+      parallel_tool_calls: false,
+      truncation: "auto",
+      max_output_tokens: 2500,
+    });
+    // il messaggio è entrato in memoria: da qui il canale è questo (la prima volta lo si registra soltanto)
+    if (round === 0) await setLastChannel(t.user.id, t.user.role, t.channel).catch((e) => console.error("[agent] last channel failed:", (e as Error).message));
+    const calls = (res.output ?? []).filter((o: { type?: string }) => o.type === "function_call") as Array<{
+      call_id: string;
+      name: string;
+      arguments: string;
+    }>;
+    if (calls.length === 0) return stripMarks(res.output_text ?? "").trim();
+    const outputs: typeof last = [];
+    for (const c of calls) {
+      run.toolsRan = true;
+      const result = await callTool(t, c.name, c.arguments);
+      outputs.push({ type: "function_call_output", call_id: c.call_id, output: JSON.stringify(result) });
+    }
+    input = outputs;
+    last = outputs;
+  }
+  // uscita per giri finiti: le ultime chiamate sono rimaste senza risposta e bloccherebbero ogni canale della persona alla prossima richiesta
+  try {
+    await t.meter.run(() => addConversationItems(conversation, last.map((o) => ({ type: "function_call_output" as const, callId: o.call_id, output: o.output })), SIDE_CALL));
+  } catch (e) {
+    console.error("[agent] pending tool outputs not saved:", (e as Error).message);
+  }
+  await markBlocked(currentSession()?.sessionId, "agent_error").catch(() => undefined);
+  return t.c.text.error;
 }
 
 export type { AgentUser };

@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { World, bookingOfSearch, checkFor, closeDb, db, delegate, hasDb, migrateOnce, resetConfig, schema, search, slot } from "./helpers";
 import { sweepSessionCleanups } from "../../src/agent/cleanup";
@@ -17,6 +17,8 @@ const deleted = sent.deletedConversations;
 type Conv = typeof schema.conversations.$inferSelect;
 type Pending = { command: string; args: Record<string, unknown>; createdAt: string };
 const agentOf = (c: Conv | undefined) => ((c?.scope as { agent?: { pending: Record<string, Pending>; proposals: Record<string, unknown>; notes: string[]; noticeKeys?: string[]; lastNotice?: unknown; cleanupDue?: boolean } } | null)?.agent ?? null);
+/** La memoria unica della persona (D76): conversazione OpenAI e pulizia rimandata. */
+const memOf = async (userId: string, role: "player" | "gestore") => (await db.select().from(schema.agentMemories).where(and(eq(schema.agentMemories.userId, userId), eq(schema.agentMemories.role, role))))[0];
 const min = (d: Date, m: number) => new Date(d.getTime() + m * 60_000);
 
 describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", () => {
@@ -58,10 +60,15 @@ describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", (
         userId,
         role,
         scope: { agent: { proposals: {}, pending: {}, notes: [], ...(opts.scope ?? {}) } },
-        openaiConversationId: opts.openai === undefined ? `conv_${randomUUID()}` : opts.openai,
         lastActivityAt: opts.lastActivityAt ?? new Date("2030-01-01T00:00:00Z"),
       })
       .returning();
+    // una sola memoria per persona e ruolo: la crea la prima chat; un `openai` esplicito la sostituisce
+    const existing = await memOf(userId, role);
+    if (opts.openai !== null && (!existing || opts.openai !== undefined)) {
+      const id = opts.openai ?? `conv_${randomUUID()}`;
+      await db.insert(schema.agentMemories).values({ userId, role, openaiConversationId: id }).onConflictDoUpdate({ target: [schema.agentMemories.userId, schema.agentMemories.role], set: { openaiConversationId: id } });
+    }
     for (let i = 0; i < (opts.messages ?? 2); i++) await db.insert(schema.chatMessages).values({ conversationId: c!.id, role: i % 2 ? "assistant" : "user", text: `m${i}` });
     return c!;
   }
@@ -69,7 +76,7 @@ describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", (
   const msgs = async (id: string) => (await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, id))).length;
   const sessionMark = async (bookingId: string) => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, bookingId)))[0]!.sessionCleanedAt;
 
-  it("spurgo mirato con chat non quieta: via solo le tracce di quella prenotazione, restano quelle di un'altra; la rotazione si rinvia (cleanupDue)", async () => {
+  it("spurgo mirato con chat non quieta: via solo le tracce di quella prenotazione, restano quelle di un'altra; la rotazione si rinvia (cleanup_due)", async () => {
     const start = slot(0, 20);
     const x = await booked(start);
     const b2 = await bookedAgain(x, slot(3, 20));
@@ -91,7 +98,7 @@ describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", (
     expect(a.lastNotice).toBeUndefined();
     expect(a.noticeKeys).toEqual([`booked:${b2.id}`]);
     expect(a.notes).toEqual([`Prenotazione ${b2.code} confermata`]);
-    expect(a.cleanupDue).toBe(true);
+    expect((await memOf(x.p.id, "player"))!.cleanupDue).toBe(true);
     expect(await msgs(c.id)).toBe(2);
     expect(await sessionMark(x.b.id)).not.toBeNull();
     expect(await sessionMark(b2.id)).toBeNull();
@@ -104,16 +111,16 @@ describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", (
     const remote = `conv_${randomUUID()}`;
     const c = await conv(x.p.id, "player", { openai: remote, scope: { notes: ["nota vecchia"] }, lastActivityAt: min(start, -5) });
     await sweepSessionCleanups(min(start, 1), { bookingIds: [x.b.id], userIds: [x.p.id] });
-    let r = await reload(c.id);
-    expect(r.openaiConversationId).toBe(remote);
-    expect(agentOf(r)!.cleanupDue).toBe(true);
+    let m = (await memOf(x.p.id, "player"))!;
+    expect(m.openaiConversationId).toBe(remote);
+    expect(m.cleanupDue).toBe(true);
     expect(deleted).not.toContain(remote);
 
     await sweepSessionCleanups(min(start, 30), { userIds: [x.p.id] });
-    r = await reload(c.id);
-    expect(r.openaiConversationId).toBeNull();
-    expect(agentOf(r)!.notes).toEqual([]);
-    expect(agentOf(r)!.cleanupDue).toBeUndefined();
+    m = (await memOf(x.p.id, "player"))!;
+    expect(m.openaiConversationId).toBeNull();
+    expect(agentOf(await reload(c.id))!.notes).toEqual([]);
+    expect(m.cleanupDue).toBe(false);
     expect(deleted).toContain(remote);
     expect(await msgs(c.id)).toBe(2);
   });
@@ -129,7 +136,7 @@ describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", (
     expect(out.cleaned).toBe(1);
     expect(await msgs(c.id)).toBe(0);
     expect((await reload(c.id)).scope).toBeNull();
-    expect((await reload(c.id)).openaiConversationId).toBeNull();
+    expect((await memOf(x.p.id, "player"))!.openaiConversationId).toBeNull();
     expect(events.some((e) => e.type === "chat.message" && e.conversationId === c.id)).toBe(true);
     // la ricerca che ha prodotto la prenotazione è segnata con lei
     expect((await db.select().from(schema.searches).where(eq(schema.searches.id, x.srch.id)))[0]!.sessionCleanedAt).not.toBeNull();
@@ -153,7 +160,7 @@ describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", (
     const r = await reload(c.id);
     expect(agentOf(r)!.pending).toEqual({});
     expect(agentOf(r)!.noticeKeys).toEqual([]);
-    expect(r.openaiConversationId).toBeNull();
+    expect((await memOf(p.id, "player"))!.openaiConversationId).toBeNull();
     expect(await msgs(c.id)).toBe(2);
     // chiusa anche quella: ora la chat si svuota
     await db.update(schema.searches).set({ status: "CANCELLED" }).where(eq(schema.searches.id, later.id));
@@ -176,7 +183,7 @@ describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", (
     expect(Object.keys(agentOf(g)!.pending)).toEqual(["g2"]);
     expect(agentOf(g)!.proposals).toEqual({});
     expect(await msgs(cg.id)).toBe(2); // gestore: l'altra prenotazione è viva
-    expect(g.openaiConversationId).toBeNull(); // ...ma la memoria riparte
+    expect((await memOf(x.s.gestoreId, "gestore"))!.openaiConversationId).toBeNull(); // ...ma la memoria riparte
   });
 
   it("una prenotazione annullata si pulisce allo stesso modo al suo startAt", async () => {
@@ -232,13 +239,18 @@ describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", (
     const expired = await conv(x.p.id, "player", { channel: "telegram", scope: { proposals: prop(new Date("2030-01-01T00:00:00Z")) }, lastActivityAt: min(now, -20) });
     const stale = await conv(x.p.id, "player", { channel: "telegram", scope: { proposals: prop(min(now, -200)) }, lastActivityAt: min(now, -180) });
     await sweepSessionCleanups(now, { bookingIds: [x.b.id] });
-    expect((await reload(fresh.id)).openaiConversationId).not.toBeNull();
-    expect(agentOf(await reload(fresh.id))!.cleanupDue).toBe(true);
-    expect((await reload(draft.id)).openaiConversationId).not.toBeNull();
-    const e = await reload(expired.id);
-    expect(e.openaiConversationId).toBeNull();
-    expect(agentOf(e)!.proposals).toEqual({});
-    expect((await reload(stale.id)).openaiConversationId).toBeNull();
+    // la memoria è una per persona: finché UNA chat trattiene (proposta fresca, bozza) non si azzera
+    let m = (await memOf(x.p.id, "player"))!;
+    expect(m.openaiConversationId).not.toBeNull();
+    expect(m.cleanupDue).toBe(true);
+    expect(agentOf(await reload(expired.id))!.proposals).toEqual({}); // la proposta scaduta esce comunque
+    // le due chat che trattenevano restano ferme da ore: ora tutte sono quiete e la memoria riparte
+    await db.update(schema.conversations).set({ lastActivityAt: min(now, -180) }).where(inArray(schema.conversations.id, [fresh.id, draft.id, expired.id]));
+    await sweepSessionCleanups(now, { userIds: [x.p.id] });
+    m = (await memOf(x.p.id, "player"))!;
+    expect(m.openaiConversationId).toBeNull();
+    expect(m.cleanupDue).toBe(false);
+    expect(stale.id).toBeTruthy();
   });
 
   it("l'ultima attività conta anche l'ultimo messaggio in cronologia", async () => {
@@ -249,8 +261,8 @@ describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", (
     const c = await conv(x.p.id, "player", { lastActivityAt: min(now, -60), messages: 0 });
     await db.insert(schema.chatMessages).values({ conversationId: c.id, role: "assistant", text: "avviso", createdAt: min(now, -3) });
     await sweepSessionCleanups(now, { bookingIds: [x.b.id] });
-    expect((await reload(c.id)).openaiConversationId).not.toBeNull();
-    expect(agentOf(await reload(c.id))!.cleanupDue).toBe(true);
+    expect((await memOf(x.p.id, "player"))!.openaiConversationId).not.toBeNull();
+    expect((await memOf(x.p.id, "player"))!.cleanupDue).toBe(true);
   });
 
   it("lo spurgo toglie anche le azioni delle proposte tolte e quelle sulle verifiche della ricerca", async () => {
@@ -315,10 +327,48 @@ describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", (
     const c = await conv(x.p.id, "player", { lastActivityAt: min(start, -5) });
     await sweepSessionCleanups(min(start, 1), { bookingIds: [x.b.id], userIds: [x.p.id] });
     expect(await msgs(c.id)).toBe(2);
-    expect(agentOf(await reload(c.id))!.cleanupDue).toBe(true);
+    expect((await memOf(x.p.id, "player"))!.cleanupDue).toBe(true);
     await sweepSessionCleanups(min(start, 30), { userIds: [x.p.id] });
     expect(await msgs(c.id)).toBe(0);
     expect((await reload(c.id)).scope).toBeNull();
+  });
+
+  it("una persona, due chat (D76): quella ferma perde la cronologia, quella attiva la tiene e la memoria resta; quando sono ferme tutte la memoria riparte", async () => {
+    const start = slot(110, 20);
+    const x = await booked(start);
+    const now = min(start, 1);
+    const stale = await conv(x.p.id, "player", { channel: "telegram", lastActivityAt: min(now, -60) });
+    const active = await conv(x.p.id, "player", { lastActivityAt: min(now, -5) });
+    const remote = (await memOf(x.p.id, "player"))!.openaiConversationId!;
+    await sweepSessionCleanups(now, { bookingIds: [x.b.id], userIds: [x.p.id] });
+    expect(await msgs(stale.id)).toBe(0);
+    expect(await msgs(active.id)).toBe(2);
+    expect((await memOf(x.p.id, "player"))).toMatchObject({ openaiConversationId: remote, cleanupDue: true });
+    expect(deleted).not.toContain(remote);
+    await sweepSessionCleanups(min(start, 30), { userIds: [x.p.id] });
+    expect(await msgs(active.id)).toBe(0);
+    expect(await memOf(x.p.id, "player")).toMatchObject({ openaiConversationId: null, cleanupDue: false });
+    expect(deleted).toContain(remote);
+  });
+
+  it("chat già vuota: niente eventi né chiusure; nessuna memoria e nessuna chat: niente lavoro e i segni si spengono; il vecchio cleanupDue dello scope si riprende", async () => {
+    const start = slot(115, 20);
+    const x = await booked(start);
+    const c = await conv(x.p.id, "player", { messages: 0, openai: null });
+    const events: Array<{ type: string; conversationId?: string }> = [];
+    const off = bus.subscribe((e) => events.push(e as never));
+    await sweepSessionCleanups(min(start, 1), { bookingIds: [x.b.id] });
+    off();
+    expect(events.some((e) => e.type === "chat.message" && e.conversationId === c.id)).toBe(false);
+    // nessuna chat e nessuna memoria, ma un segno acceso: si spegne
+    const lone = await w.player();
+    await db.insert(schema.agentMemories).values({ userId: lone.id, role: "player", cleanupDue: true });
+    await sweepSessionCleanups(min(start, 2), { userIds: [lone.id] });
+    expect((await memOf(lone.id, "player"))!.cleanupDue).toBe(false);
+    // stato salvato prima di D76: lo sweep lo riprende e lo toglie dallo scope
+    const old = await conv(lone.id, "player", { openai: null, scope: { cleanupDue: true }, lastActivityAt: min(start, -300) });
+    await sweepSessionCleanups(min(start, 3), { userIds: [lone.id] });
+    expect(agentOf(await reload(old.id))?.cleanupDue).toBeUndefined();
   });
 
   it("sweep senza filtri (come in produzione), su un orario che solo questo test usa", async () => {

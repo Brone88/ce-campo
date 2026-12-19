@@ -78,7 +78,7 @@ describe.skipIf(!hasDb)("S4: avvisi in memoria, contesto dal DB, risoluzione del
     const [c] = await db.select().from(schema.conversations).where(and(eq(schema.conversations.channel, channel), eq(schema.conversations.externalKey, key)));
     return c;
   };
-  type AgentScope = { pending: Record<string, { command: string; args: Record<string, unknown> }>; notes: string[]; noticeKeys?: string[]; lastNotice?: { kind: string; bookingId?: string; checkId?: string; searchId?: string; optionId?: string; at: string }; last?: { options: Array<{ yes?: boolean; no?: boolean; silent?: boolean; label: string }> } };
+  type AgentScope = { pending: Record<string, { command: string; args: Record<string, unknown> }>; notes: string[]; chatNotes: string[]; noticeKeys?: string[]; lastNotice?: { kind: string; bookingId?: string; checkId?: string; searchId?: string; optionId?: string; at: string }; last?: { options: Array<{ yes?: boolean; no?: boolean; silent?: boolean; label: string }> } };
   const scopeOf = (c: { scope: unknown } | undefined) => (c!.scope as { agent: AgentScope }).agent;
   const messagesOf = (convId: string) => db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, convId)).orderBy(schema.chatMessages.createdAt);
   const dispatchRow = async (row: typeof schema.notificationsOutbox.$inferSelect, attempts = 1) => {
@@ -125,8 +125,10 @@ describe.skipIf(!hasDb)("S4: avvisi in memoria, contesto dal DB, risoluzione del
     expect(msgs[0]!.text).toContain(x.b.code.replace(/^#/, ""));
     expect(scopeOf(wa).lastNotice).toMatchObject({ kind: "booking.notice", bookingId: x.b.id });
     expect(scopeOf(wa).noticeKeys).toEqual([`notice:${x.b.id}`]);
-    expect(scopeOf(wa).notes.join(" ")).toContain("prenotazione effettuata");
-    expect(scopeOf(wa).notes.join(" ")).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+    // una sola voce per la memoria, dalla prima chat che l'ha ricevuta (D76)
+    const told = [...scopeOf(wa).notes, ...scopeOf(await convOf("pwa", x.s.gestoreId)).notes].join(" ");
+    expect(told.match(/prenotazione effettuata/g)).toHaveLength(1);
+    expect(told).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
     // lo stesso invio ripetuto non duplica (chiave notice:<id>)
     await dispatchRow(row, 2);
     expect(await messagesOf(wa.id)).toHaveLength(1);
@@ -291,7 +293,7 @@ describe.skipIf(!hasDb)("S4: avvisi in memoria, contesto dal DB, risoluzione del
     const conv = (await convOf("whatsapp", phone))!;
     expect(scopeOf(conv).last!.options).toEqual([]);
     expect(Object.values(scopeOf(conv).pending).some((a) => a.command === "check_answer")).toBe(false);
-    expect(scopeOf(conv).notes.join(" ")).toContain("chiedi quale intende");
+    expect(scopeOf(conv).chatNotes.join(" ")).toContain("chiedi quale intende");
     const fake = fakeOpenAI([() => ({ text: "A quale ti riferisci?" })]);
     await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "whatsapp", externalKey: phone, input: { text: "sì" } });
     expect(fake.remaining()).toBe(0);
@@ -314,7 +316,7 @@ describe.skipIf(!hasDb)("S4: avvisi in memoria, contesto dal DB, risoluzione del
     await dispatchRow(await pushRow({ kind: "check.request", structureId: s.id, userId: s.gestoreId, payload: { checkId: check.id, structureName: s.name, footballType: 5, startAt: start.toISOString(), endAt: new Date(start.getTime() + 90 * 60_000).toISOString() } }));
     const conv = (await convOf("whatsapp", phone))!;
     expect(Object.values(scopeOf(conv).pending).map((a) => a.command)).toEqual([]);
-    expect(scopeOf(conv).notes.join(" ")).toContain("c'era in sospeso: annullamento di una prenotazione");
+    expect(scopeOf(conv).chatNotes.join(" ")).toContain("c'era in sospeso: annullamento di una prenotazione");
     const fake = fakeOpenAI([() => ({ text: "A quale ti riferisci?" })]);
     await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "whatsapp", externalKey: phone, input: { text: "sì" } });
     expect(fake.remaining()).toBe(0);
@@ -388,8 +390,8 @@ describe.skipIf(!hasDb)("S4: avvisi in memoria, contesto dal DB, risoluzione del
     expect(Object.values(scopeOf(after).pending)).toEqual([]);
     expect(scopeOf(after).last!.options).toEqual([]);
     expect(scopeOf(after).lastNotice).toMatchObject({ kind: "player.option_lost", optionId: opt.id });
-    expect(scopeOf(after).notes.join(" ")).toContain("Non è più prenotabile");
     const pwa = (await convOf("pwa", p.id))!;
+    expect([...scopeOf(after).notes, ...scopeOf(pwa).notes].filter((n) => n.includes("Non è più prenotabile"))).toHaveLength(1);
     expect((await messagesOf(pwa.id)).some((m) => m.text?.includes("non più disponibile"))).toBe(false);
   });
 

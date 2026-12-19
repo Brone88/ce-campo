@@ -12,6 +12,7 @@ import { installPriceChangeEnqueuer, runPriceChange, type PriceChangeJob } from 
 import { sweepExpiredPlayerTrials, sweepStructureTrials } from "../domain/plans";
 import { recordConflictClosed } from "../agent/orchestrator";
 import { sweepSessionCleanups } from "../agent/cleanup";
+import { drainLegacyConversations } from "../agent/memory";
 import { classifySessionById, installClassifyScheduler } from "../agent/classify";
 import { sweepIdleSessions } from "../agent/sessions";
 import { installScheduler, runChangeRequestFallback, runCheckFallback, sweepDueAccountDeletions, sweepDueChangeRequestFallbacks, sweepDueFallbacks, sweepExhaustedSearches, sweepExpiredChangeRequests, sweepExpiredConflicts, sweepOrphanLegs } from "../domain";
@@ -90,6 +91,8 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   await b.work(QUEUE_SESSION_CLEANUP, async () => {
     await sweepSessionCleanups().catch((err) => console.error("[jobs] session-cleanup sweep failed", err));
     await sweepIdleSessions().catch((err) => console.error("[jobs] idle-session sweep failed", err));
+    // conversazioni OpenAI vecchie (una per chat, prima della memoria unica) o la cui cancellazione non era stata confermata: 50 per giro
+    await drainLegacyConversations().catch((err) => console.error("[jobs] legacy conversation drain failed", err));
   });
   await b.schedule(QUEUE_SESSION_CLEANUP, "* * * * *");
 

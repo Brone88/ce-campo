@@ -291,7 +291,8 @@ async function gestoreBlock(t: TurnCtx): Promise<string> {
 
 function confirmationBlock(t: TurnCtx): string {
   const parts: string[] = [];
-  if (t.conv.scope.notes.length) parts.push(`Eventi dall'ultimo messaggio (azioni dell'utente già eseguite): ${t.conv.scope.notes.join(" ")}`);
+  const events = [...t.conv.scope.notes, ...t.conv.scope.chatNotes];
+  if (events.length) parts.push(`Eventi dall'ultimo messaggio (azioni dell'utente già eseguite): ${events.join(" ")}`);
   if (t.authorized.size > 0) {
     parts.push(
       `CONFERMA ESPLICITA ricevuta in questo messaggio per: ${[...t.authorized].join(", ")}. Puoi quindi eseguire lo strumento di conferma corrispondente. Senza questa riga, non eseguire mai conferme.`,

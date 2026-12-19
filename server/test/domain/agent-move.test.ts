@@ -257,8 +257,8 @@ describe.skipIf(!hasDb)("S6a: L'agente e lo spostamento della partita", () => {
     const msgs = await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, conv.id));
     expect(msgs[0]!.text).toContain("Richiesta di spostamento");
     expect(msgs[0]!.text).toContain("Rispondimi sì o no");
-    expect(sc.notes.join(" ")).toContain("chiede di spostare la prenotazione");
-    expect(sc.notes.join(" ")).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+    expect(sc.chatNotes.join(" ")).toContain("chiede di spostare la prenotazione");
+    expect(sc.chatNotes.join(" ")).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
   });
 
   it("gestore: «sì» scritto autorizza SOLO l'accettazione di quella richiesta; il modello chiama answer_move_request e la prenotazione si sposta", async () => {
@@ -368,7 +368,7 @@ describe.skipIf(!hasDb)("S6a: L'agente e lo spostamento della partita", () => {
     await flushNotices();
     const sc = scopeOf(await convOf("whatsapp", phone));
     expect(Object.values(sc.pending).filter((p) => p.command === "g_move_answer")).toHaveLength(0);
-    expect(sc.notes.join(" ")).toContain("c'era in sospeso");
+    expect(sc.chatNotes.join(" ")).toContain("c'era in sospeso");
   });
 
   it("gestore: accettare una richiesta ritirata o di un'altra struttura non fa nulla (stale)", async () => {
@@ -439,6 +439,7 @@ describe.skipIf(!hasDb)("S6a: L'agente e lo spostamento della partita", () => {
         a2: { command: "g_move_answer", args: { requestId: "r2", bookingId: "b2", answer: "accept" }, createdAt: new Date().toISOString() },
       },
       notes: [],
+      chatNotes: [],
       lastNotice: { kind: "gestore.move_request", requestId: "r1", at: new Date().toISOString() },
     };
     expect(purgeScopeFor(scope, { requestIds: ["r1"], bookingId: "b1" })).toBe(true);

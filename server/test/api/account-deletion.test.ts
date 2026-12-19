@@ -95,7 +95,10 @@ describe("DELETE /api/me: grazia 0 (cancellazione immediata)", () => {
       .values({ code: `CC-${randomUUID().slice(0, 6)}`, searchId: search!.id, userId: p.id, structureId: s.id, fieldId: f.id, startAt, endAt: plus(startAt, 90), status: "BOOKED", priceCents: 8000 })
       .returning();
     const openaiId = `conv_${randomUUID()}`;
-    const [conv] = await db.insert(conversations).values({ channel: "pwa", externalKey: `k-${randomUUID()}`, userId: p.id, openaiConversationId: openaiId }).returning();
+    // la memoria unica (D76) e una vecchia conversazione per chat, ancora da cancellare
+    const legacyId = `conv_${randomUUID()}`;
+    await db.insert(schema.agentMemories).values({ userId: p.id, role: "player", openaiConversationId: openaiId });
+    const [conv] = await db.insert(conversations).values({ channel: "pwa", externalKey: `k-${randomUUID()}`, userId: p.id, legacyOpenaiConversationId: legacyId }).returning();
     await db.insert(chatMessages).values({ conversationId: conv!.id, role: "user", text: "ciao" });
 
     expect((await as(p.id).delete("/api/me")).status).toBe(200);
@@ -107,6 +110,8 @@ describe("DELETE /api/me: grazia 0 (cancellazione immediata)", () => {
     expect(await db.select().from(conversations).where(eq(conversations.id, conv!.id))).toHaveLength(0);
     expect(await db.select().from(chatMessages).where(eq(chatMessages.conversationId, conv!.id))).toHaveLength(0);
     expect(sent.deletedConversations).toContain(openaiId);
+    expect(sent.deletedConversations).toContain(legacyId);
+    expect(await db.select().from(schema.agentMemories).where(eq(schema.agentMemories.userId, p.id))).toHaveLength(0);
     expect(sent.emails.filter((m) => m.to === p.email).map((m) => m.subject)).toEqual([SUBJECT]);
     await w.cleanup();
   });
