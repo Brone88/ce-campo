@@ -58,13 +58,14 @@ describe("avvisi nel testo dei canali (renderForText)", () => {
     expect(pl[2]).toMatch(/^⚠️ Avviso: /);
     expect(pl[3]).toMatch(/^⚠️ Avviso: /);
     expect(pl[4]).toBe("⚠️ Un altro avviso: lo trovi nell'app.");
+    // una sola struttura: niente etichetta «Prima» (D71)
     const confirm = renderForText(
       "",
       [{ type: "search_confirm", recapId: "r", title: "Prima di partire", subtitle: "s", rows: [], items, labels: { first: "Prima", other: "Alt", excluded: "Esclusa" }, hint: "h", checkbox: { label: "c", checked: true, editable: true }, statement: "Va bene?", action: { id: "y", label: "Avvia", variant: "primary", action: { type: "text", text: "sì" } } } as ChatWidget],
       {},
       ctx(map),
     );
-    expect(confirm.text).toContain("• Antistadio (Prima · 2 campi)\n⚠️ Avviso: ");
+    expect(confirm.text).toContain("• Antistadio (2 campi)\n⚠️ Avviso: ");
   });
 
   it("campi candidati: scheda di ricerca senza campo assegnato, elenco strutture con fieldIds e scheda di prenotazione usano la stessa regola", () => {
