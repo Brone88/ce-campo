@@ -19,9 +19,9 @@ export const PHONE_NUMBER_DAILY_MAX = 10;
 export const PHONE_NUMBER_USER_DAILY_MAX = 4;
 /**
  * Email (codici e link) verso indirizzi non verificati, in 24 ore: per tutto il servizio, per indirizzo da qualunque account e per
- * account verso lo stesso indirizzo. Chi scrive alla propria email verificata non consuma questi tetti e non ne e' fermato.
+ * account verso lo stesso indirizzo. Il totale sta sotto le 100 email al giorno del piano gratuito di Resend: si alza col piano. Chi scrive alla propria email verificata non consuma questi tetti e non ne e' fermato.
  */
-export const EMAIL_GLOBAL_DAILY_MAX = 500;
+export const EMAIL_GLOBAL_DAILY_MAX = 60;
 export const EMAIL_ADDRESS_DAILY_MAX = 10;
 export const EMAIL_ADDRESS_USER_DAILY_MAX = 5;
 export const sendLimits = {
