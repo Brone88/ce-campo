@@ -316,6 +316,13 @@
       "when": 1797684686435,
       "tag": "0044_email_channel_backfill",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797685661445,
+      "tag": "0045_telegram_search_status",
+      "breakpoints": true
     }
   ]
 }

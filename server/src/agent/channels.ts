@@ -16,7 +16,7 @@ export async function agentInboundText(m: InboundText): Promise<InboundTextResul
       externalKey: m.externalKey,
       input: m.tap ? { tap: m.tap } : { text: m.text },
     });
-    return { text: r.plainText || null, ...(r.links?.length ? { links: r.links } : {}) };
+    return { text: r.plainText || null, ...(r.links?.length ? { links: r.links } : {}), ...(r.searchStarted ? { searchStarted: r.searchStarted } : {}) };
   } catch (e) {
     console.error("[agent] inbound text failed:", (e as Error).message);
     return { text: `${brand.agentName} non è al momento disponibile. Riprova tra poco.` };

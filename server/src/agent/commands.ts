@@ -408,7 +408,7 @@ export async function startSearch(t: TurnCtx, recapId: string, actionId?: string
   t.conv.scope.recap = undefined;
   dropConsumed(t, `search:${recapId}`);
   await t.meter.attachToSearch(r.search.id);
-  t.widgets.push(...searchWidgets(t, r.search));
+  t.widgets.push(...searchWidgets(t, r.search, { hidePending: t.channel === "telegram" && r.search.status !== "NO_AVAILABILITY" }));
   // every option was unavailable already at creation: the search is closed, not progressing. The draft stays so the
   // player can retry at another time with the same structures.
   if (r.search.status === "NO_AVAILABILITY") {
@@ -580,7 +580,7 @@ export async function retrySearch(t: TurnCtx, bookingRef: string): Promise<{ ok:
   closeBookingConflict(t, b.id);
   dropConsumed(t, `retry:${b.id}`);
   await t.meter.attachToSearch(r.search.id);
-  t.widgets.push(...searchWidgets(t, r.search));
+  t.widgets.push(...searchWidgets(t, r.search, { hidePending: t.channel === "telegram" && r.search.status !== "NO_AVAILABILITY" }));
   if (r.search.status === "NO_AVAILABILITY") {
     markNotice(t.conv.scope, `exhausted:${r.search.id}`);
     await retireExhaustedNotice(t, r.search.id);

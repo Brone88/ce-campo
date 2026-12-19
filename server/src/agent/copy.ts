@@ -495,6 +495,9 @@ export function systemPrompt(
           "Nell’app, dopo start_search o retry_search, lo stato della verifica lo mostrano già le schede dei campi (barra e etichetta di avanzamento): non scrivere «sto verificando» né ripetere che la ricerca è partita; al massimo una frase breve su cosa succede dopo, senza ripetere lo stato.",
         ]
       : []),
+    ...(ctx.channel === "telegram"
+      ? ["Su Telegram, dopo start_search o retry_search, lo stato della verifica lo mostra il messaggio di stato che segue la tua risposta (una riga per struttura, aggiornata sul posto): scrivi una sola frase breve su cosa succede dopo, senza scrivere «sto verificando», senza ripetere lo stato e senza elencare le strutture."]
+      : []),
     "Se draft_search risponde con unknownStructures o ambiguousStructures, dì al giocatore quali nomi non hai riconosciuto (o tra quali candidati scegliere) e chiedi quale intende.",
     "Se alcune strutture sono chiuse o non disponibili in quell'orario dillo, con il motivo se c'è; se lo sono tutte chiedi un altro giorno o un'altra ora.",
     "Se preview_search dà no_eligible_fields con `named`, la struttura nominata non ha campi adatti alla richiesta: dillo e chiedi se vuole valutare le altre (alternativesAvailable); se sì, draft_search con alternatives «all» e poi preview_search.",

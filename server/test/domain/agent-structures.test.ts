@@ -267,6 +267,30 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     expect(await searchRanks(p.id)).toEqual([A.id]);
   });
 
+  // D70: su Telegram lo stato delle verifiche sta nel messaggio di stato, non nelle schede; su WhatsApp le schede restano
+  it.each([
+    ["telegram", false],
+    ["whatsapp", true],
+  ] as const)("%s: start_search risponde con le schede pending nascoste solo su Telegram, e searchStarted solo su Telegram", async (channel, keepsPending) => {
+    const { A, p } = await setup();
+    const turn = (input: Parameters<typeof handleTurn>[0]["input"]) => handleTurn({ userId: p.id, role: "player", channel, externalKey: `${channel}-${p.id}`, input });
+    fakeOpenAI(draftNamed(A.name));
+    await turn({ text: "Antistadio domani alle 21" });
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { alternatives: "none" } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "" }),
+    ]);
+    const r2 = await turn({ text: "no" });
+    const confirm = widget(r2, "search_confirm")!;
+    const r3 = await turn({ actionId: confirm.action.id });
+    const cards = assistant(r3).widgets.filter((w) => w.type === "result_card");
+    expect(cards.some((c) => c.state === "pending")).toBe(keepsPending);
+    expect(assistant(r3).widgets.some((w) => w.type === "info")).toBe(true);
+    const active = (await getActiveSearch(p.id))!;
+    expect(r3.searchStarted).toBe(channel === "telegram" ? active.id : undefined);
+  });
+
   it("a search that is born closed (its only structure is occupied after the recap) answers «Nessuna disponibilità» with the proposal and keeps the draft", async () => {
     const { A, p } = await setup();
     fakeOpenAI(draftNamed(A.name));

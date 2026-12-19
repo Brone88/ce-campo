@@ -28,19 +28,26 @@ export interface SentTelegram {
   text: string;
   keyboard?: { text: string; callback_data: string }[][];
 }
+export interface EditedTelegram {
+  chatId: string;
+  messageId: number;
+  text: string;
+}
 export interface PlacedCall {
   to: string;
   clientState: Record<string, unknown>;
   callControlId: string;
 }
 
-export type FailableTransport = "email" | "whatsapp" | "telegram" | "call" | "verify" | "verify_check" | "geocode" | "concurrent_limit" | "detail_records";
+export type FailableTransport = "email" | "whatsapp" | "telegram" | "telegram_edit" | "call" | "verify" | "verify_check" | "geocode" | "concurrent_limit" | "detail_records";
 
 export const sent = {
   emails: [] as SentEmail[],
   whatsapp: [] as SentWhatsApp[],
   whatsappTemplates: [] as SentWhatsAppTemplate[],
   telegram: [] as SentTelegram[],
+  /** Modifiche sul posto dei messaggi Telegram (editMessageText, D70). */
+  telegramEdits: [] as EditedTelegram[],
   calls: [] as PlacedCall[],
   hangups: [] as string[],
   assistantStarts: [] as { callControlId: string; dynamicVariables?: Record<string, string> }[],
@@ -130,12 +137,15 @@ export const transferFailures: Error[] = [];
 
 let counter = 0;
 export const fakeId = (prefix: string) => `fake_${prefix}_${++counter}`;
+/** Riferimento di un messaggio Telegram inviato: «chatId:messageId» come quello vero. */
+export const fakeTelegramRef = (chatId: string) => `${chatId}:${++counter}`;
 
 export function resetSent(): void {
   sent.emails.length = 0;
   sent.whatsapp.length = 0;
   sent.whatsappTemplates.length = 0;
   sent.telegram.length = 0;
+  sent.telegramEdits.length = 0;
   sent.calls.length = 0;
   sent.hangups.length = 0;
   sent.assistantStarts.length = 0;

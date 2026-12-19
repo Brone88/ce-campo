@@ -72,6 +72,16 @@ export async function clearKeyboard(chatId: string, messageId: number): Promise<
   await call("editMessageReplyMarkup", { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } });
 }
 
+/** Modifica sul posto un messaggio inviato dal bot. «Message is not modified» (testo uguale) vale come riuscito; nessun costo registrato. */
+export async function editMessageText(chatId: string, messageId: number, text: string): Promise<void> {
+  try {
+    await call("editMessageText", { chat_id: chatId, message_id: messageId, text });
+  } catch (e) {
+    if (e instanceof ProviderError && /message is not modified/i.test(e.message)) return;
+    throw e;
+  }
+}
+
 export async function recordInbound(updateId: number): Promise<void> {
   await recordUsage({ provider: "telegram", metric: "message_in", quantity: 1, unit: "message", providerRef: `in:${updateId}`, zeroCostIfNoPrice: true });
 }

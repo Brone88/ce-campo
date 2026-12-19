@@ -55,6 +55,8 @@ export interface TurnResult {
   plainText: string;
   /** Telegram: collegamenti da mandare come bottoni con URL (nelle altre risposte vuoto). */
   links?: Array<{ label: string; url: string }>;
+  /** Telegram: id della ricerca appena avviata in questo turno (D70); il canale ne apre il messaggio di stato. */
+  searchStarted?: string;
   conversationId: string;
 }
 
@@ -352,7 +354,7 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
   if (deterministic && executedLabel) await tellModel(t, executedLabel, rendered.text, assistantText);
   // la domanda ripetuta senza il modello: il modello la vede al prossimo turno, come ogni altro esito deterministico
   else if (reasked) await tellModel(t, userText, rendered.text, assistantText);
-  return { messages: out, plainText: silenced.has(t) ? "" : rendered.text, ...(t.channel === "telegram" && planLinks.has(t) ? { links: planLinks.get(t) } : {}), conversationId: conv.id };
+  return { messages: out, plainText: silenced.has(t) ? "" : rendered.text, ...(t.channel === "telegram" && planLinks.has(t) ? { links: planLinks.get(t) } : {}), ...(t.channel === "telegram" && t.searchStarted ? { searchStarted: t.searchStarted } : {}), conversationId: conv.id };
 }
 
 /**

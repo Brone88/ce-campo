@@ -320,7 +320,7 @@ describe.skipIf(!url)("channels with a real database", () => {
       await M.dispatcher.processRow(row);
       const after = await reload(row.id);
       expect(after.status).toBe("sent");
-      expect(after.providerRef).toMatch(/^fake_tg_/);
+      expect(after.providerRef).toMatch(/:\d+$/);
       expect(after.lastError).toContain("fallback whatsapp->telegram");
       expect(after.lastError).toContain(REJECT);
       expect(sent.telegram).toHaveLength(1);

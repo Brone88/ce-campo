@@ -11,6 +11,7 @@ import { claimEvent } from "../../channels/events";
 import { maintenanceCopy } from "../../agent/copy";
 import { planBlockText } from "../../domain/plans";
 import { onInboundText } from "../../channels/inbound";
+import { startSearchStatus } from "../../channels/search-status";
 import { claimTelegramLink, findUserByTelegramId } from "../../channels/linking";
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { countSessionMessage } from "../../agent/sessions";
@@ -240,6 +241,8 @@ async function handleMessage(update: TgUpdate): Promise<void> {
       const links = reply && "links" in reply ? reply.links : undefined;
       await sendMessage(chatId, out, links?.length ? { keyboard: links.map((l) => [{ text: l.label, url: l.url }]) } : {});
     }
+    // D70: il messaggio di stato della ricerca segue la risposta (anche vuota)
+    if (reply && "searchStarted" in reply && reply.searchStarted) await startSearchStatus(reply.searchStarted, chatId);
   });
 }
 

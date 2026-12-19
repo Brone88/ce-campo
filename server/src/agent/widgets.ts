@@ -17,7 +17,7 @@ export function validateWidgets(w: unknown[]): ChatWidget[] {
   return ChatWidgetSchema.array().parse(w);
 }
 
-const sportLabel = (t: number | null | undefined) => (t ? `Calcetto ${t}` : "Calcetto");
+export const sportLabel = (t: number | null | undefined) => (t ? `Calcetto ${t}` : "Calcetto");
 
 type PreviewRow = SearchPreview["list"][number];
 
@@ -192,7 +192,7 @@ const optionState = (s: string): ChatResultState =>
   s === "available" || s === "booked" || s === "unavailable" || s === "lost" || s === "external" || s === "pending" || s === "declined" ? s : "unavailable";
 
 /** UC05 «Risultati progressivi»: una scheda per opzione. */
-export function searchWidgets(t: TurnCtx, s: SearchView, opts: { only?: string } = {}): ChatWidget[] {
+export function searchWidgets(t: TurnCtx, s: SearchView, opts: { only?: string; hidePending?: boolean } = {}): ChatWidget[] {
   const out: ChatWidget[] = [];
   const manual = s.mode === "manual";
   // a search closed without availability says so instead of the mode and day
@@ -201,6 +201,8 @@ export function searchWidgets(t: TurnCtx, s: SearchView, opts: { only?: string }
   if (!opts.only) out.push({ type: "info", text: head });
   for (const o of s.options) {
     if (opts.only && o.optionId !== opts.only) continue;
+    // Telegram (D70): le opzioni in attesa le mostra il messaggio di stato, non le schede
+    if (opts.hidePending && o.state === "pending") continue;
     const state = optionState(o.state);
     const actions: ChatAction[] = [];
     if (state === "available" && o.optionId && s.status === "OPTIONS_AVAILABLE") {

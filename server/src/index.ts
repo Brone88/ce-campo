@@ -10,6 +10,7 @@ import { warnMissingOpenAIPrices } from "./metering";
 import "./domain";
 import { loadSettings } from "./domain/settings";
 import { setupWebPush, teardownWebPush } from "./http/push";
+import { setupSearchStatus, teardownSearchStatus } from "./channels/search-status";
 import { startJobs, stopJobs } from "./jobs";
 
 await runMigrations(db);
@@ -26,6 +27,7 @@ await startJobs();
 console.log("[jobs] started");
 
 console.log(`[push] web push ${setupWebPush() ? "enabled" : "disabled (VAPID_* not set)"}`);
+console.log(`[telegram] search status ${setupSearchStatus() ? "enabled" : "disabled"}`);
 
 const app = createApp(db);
 const server = app.listen(env.PORT, () => {
@@ -46,6 +48,7 @@ const shutdown = async () => {
   console.log("[api] shutting down");
   stopDispatcher();
   teardownWebPush();
+  teardownSearchStatus();
   // forza la chiusura se le connessioni SSE restano aperte
   const force = setTimeout(() => process.exit(0), 8000);
   force.unref();

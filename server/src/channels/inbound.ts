@@ -17,7 +17,7 @@ export interface InboundText {
   /** Tocco su un bottone di template, già risolto dal canale: l'agente lo esegue/legge come un turno proprio. */
   tap?: TapInput;
 }
-export type InboundTextResult = { text: string | null; links?: Array<{ label: string; url: string }> } | void;
+export type InboundTextResult = { text: string | null; links?: Array<{ label: string; url: string }>; searchStarted?: string } | void;
 export type InboundTextHandler = (m: InboundText) => Promise<InboundTextResult>;
 
 let handler: InboundTextHandler = legacyAgentReply;

@@ -54,6 +54,7 @@ Con la manutenzione del ruolo accesa, al posto di ogni route protetta del ruolo 
 - **Barra fissata (D54, D60):** condivisa da Chat e Calendario, una sotto l'altra se più pratiche, una sola aperta. Aperta:
   schede delle opzioni con «Sì, prenota» / «No, continua», nota «disponibile non significa riservato», «Interrompi la ricerca».
 - **Ricerca dal Calendario in chat (D60):** il server scrive in chat le schede della ricerca viva appena creata (POST /api/searches → `recordFormSearch`), che diventano la riga «Verifica in corso».
+- **Ricerca avviata da Telegram (D70):** un messaggio di stato con una riga per struttura, modificato sul posto fino alla chiusura (al posto delle schede in attesa).
 - **Dettaglio della ricerca (D60, /prenota/ricerca/:id):** in qualunque stato; dalla scheda senza pulsanti della barra, dalle righe di riferimento, dallo Storico e dai push; «Torna alle tue partite»; stessi pulsanti della barra; finita in prenotazione → /storico/:id.
 
 - 01 / Sto verificando…

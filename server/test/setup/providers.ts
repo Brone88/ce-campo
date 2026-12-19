@@ -4,7 +4,7 @@
  */
 import { randomInt } from "node:crypto";
 import { beforeEach, vi } from "vitest";
-import { assistantStartFailures, transferFailures, detailRecords, voiceTranscripts, fakeGeocode, fakeReverseGeocode, fakeId, resetSent, sent, takeFailure } from "../fakes/providers";
+import { assistantStartFailures, transferFailures, detailRecords, voiceTranscripts, fakeGeocode, fakeReverseGeocode, fakeId, fakeTelegramRef, resetSent, sent, takeFailure } from "../fakes/providers";
 
 vi.mock("../../src/metering/providers/resend", () => ({
   setResendClient: () => undefined,
@@ -39,7 +39,11 @@ vi.mock("../../src/metering/providers/telegram", async (importOriginal) => ({
   async sendMessage(chatId: string, text: string, opts: { keyboard?: { text: string; callback_data: string }[][] } = {}) {
     takeFailure("telegram");
     sent.telegram.push({ chatId, text, keyboard: opts.keyboard });
-    return { providerRef: fakeId("tg") };
+    return { providerRef: fakeTelegramRef(chatId) };
+  },
+  async editMessageText(chatId: string, messageId: number, text: string) {
+    takeFailure("telegram_edit");
+    sent.telegramEdits.push({ chatId, messageId, text });
   },
   sendChatAction: async () => undefined,
   answerCallbackQuery: async () => undefined,
