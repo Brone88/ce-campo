@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import request from "supertest";
 import { createHash } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,9 @@ import { app, closeDb, db, lastEmail, lastEmailCode, lastEmailLink, lastPhoneCod
 
 const uniq = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 afterAll(closeDb);
+
+const emailLinks = async (userId: string) =>
+  db.select().from(schema.channelLinks).where(and(eq(schema.channelLinks.userId, userId), eq(schema.channelLinks.provider, "email"), eq(schema.channelLinks.status, "active")));
 
 const body = (email: string) => ({ firstName: "Mario", lastName: "Prova", email, password: "password-di-prova", terms: true });
 
@@ -248,6 +251,13 @@ describe("auth: Google callback", () => {
     const me = await agent.get("/api/me");
     expect(me.status).toBe(200);
     expect(me.body.user.email).toBe(email);
+    expect(await emailLinks(me.body.user.id)).toMatchObject([{ externalUserId: email, chatId: email, isPrimary: false }]);
+  });
+
+  it("new Google user with an unattested address: no email channel", async () => {
+    const email = `${uniq()}@outlook.test`;
+    const { agent } = await googleLogin({ sub: uniq(), email, email_verified: true });
+    expect(await emailLinks((await agent.get("/api/me")).body.user.id)).toHaveLength(0);
   });
 
   it("new Google user during player maintenance (#130): no account, redirect to /registrati", async () => {
@@ -274,6 +284,8 @@ describe("auth: Google callback", () => {
     expect(first.res.status).toBe(302);
     expect(first.res.headers.location).toBe(webUrl("/"));
     expect((await first.agent.get("/api/me")).body.user.id).toBe(userId);
+    // l'email era gia' verificata: Google non tocca i canali
+    expect(await emailLinks(userId)).toHaveLength(0);
     const methods = await db.select().from(schema.authMethods).where(eq(schema.authMethods.userId, userId));
     expect(methods.map((m) => m.type).sort()).toEqual(["google", "password"]);
     expect(methods.find((m) => m.type === "google")).toMatchObject({ googleSub: sub, label: "Google" });
@@ -298,6 +310,7 @@ describe("auth: Google callback", () => {
     const { agent, res } = await googleLogin({ sub: uniq(), email, email_verified: true });
     expect(res.headers.location).toBe(webUrl("/"));
     expect((await agent.get("/api/me")).body.user.id).toBe(userId);
+    expect(await emailLinks(userId)).toMatchObject([{ externalUserId: email, isPrimary: false }]);
     expect((await squatter.get("/api/me")).status).toBe(401);
     const methods = await db.select().from(schema.authMethods).where(eq(schema.authMethods.userId, userId));
     expect(methods.map((m) => m.type)).toEqual(["google"]);

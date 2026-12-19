@@ -265,11 +265,13 @@ Regole:
   sua prenotazione arrivano lì (e nella sua cronologia), non sul principale. Se quel canale non è più collegato
   vale il principale. Gli avvisi di piano vanno sempre sul principale.
 - Un canale è selezionabile come principale **solo se è collegato**. Prima compare l'azione di collegamento.
-- Il canale email è disponibile solo con l'email verificata. Le risposte per email non fanno parte della demo:
+- Il canale email si collega da solo, non principale, quando l'email diventa verificata (D69). Prima la card dice
+  «Da verificare» e porta a «Dati e sicurezza». «Collega Email» compare solo a chi ha scollegato il canale. Le risposte per email non fanno parte della demo:
   l'email invia comunicazioni, non è una chat con l'agente.
 - Scollegare un canale (con conferma) non cancella account, storico o altri canali. Se si scollega il
   principale, il primo canale collegato rimasto diventa principale.
-- Il cambio del telefono scollega WhatsApp e il cambio dell'email scollega il canale Email; Telegram resta (D68).
+- Il cambio del telefono scollega WhatsApp (D68); al cambio dell'email il canale Email passa al nuovo indirizzo e
+  resta principale se lo era (D69). Telegram resta.
 - **Web Push è sempre attivo, in aggiunta al canale principale** (unica eccezione, D53: le verifiche e le richieste di
   spostamento al gestore con canale principale WhatsApp o Telegram vanno prima in push, e il messaggio parte solo se
   nessun dispositivo conferma la ricezione entro `GESTORE_PUSH_ACK_SECONDS`). Non è una card e non compare in UC24. Il

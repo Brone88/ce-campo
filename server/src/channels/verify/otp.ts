@@ -11,7 +11,7 @@ import { brand, features } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { audit } from "../../domain/tx";
 import { structureIdsOf } from "../../http/session";
-import { revokeLink } from "../linking/links";
+import { findActiveLink, findOwnerOfExternal, linkVerifiedEmail, revokeLink } from "../linking/links";
 import { ProviderError } from "../../metering/providers/errors";
 import { sendEmail } from "../../metering/providers/resend";
 import { checkVerification, sendVerification } from "../../metering/providers/telnyx-verify";
@@ -29,7 +29,7 @@ export const OTP_MAX_ATTEMPTS = 5;
 export type OtpRequestResult =
   | { ok: true; expiresAt: Date }
   | { ok: false; reason: "invalid_target" | "cooldown" | "phone_in_use" | "send_failed"; retryAfterSeconds?: number };
-/** `changed`: c'era un recapito verificato diverso dal nuovo (scollega il canale legato); `previous`: vecchia email (solo per l'email); `unlinked`: il canale legato era attivo ed e' stato scollegato. */
+/** `changed`: c'era un recapito verificato diverso dal nuovo; `previous`: vecchia email (solo per l'email); `unlinked`: il canale legato era attivo ed e' stato scollegato (telefono sempre, email solo se il nuovo indirizzo e' di un altro utente: altrimenti il canale email passa al nuovo indirizzo). */
 export type OtpVerifyResult = { ok: true; changed: boolean; previous: string | null; unlinked: boolean } | { ok: false; reason: "invalid_code" | "expired" | "locked" | "not_found" | "email_in_use" | "phone_in_use" | "send_failed" | "reauth_required" };
 type Kind = "email_otp" | "phone_otp" | "reauth_otp";
 type RowResult = { ok: true; row: typeof v.$inferSelect } | { ok: false; reason: Extract<OtpVerifyResult, { ok: false }>["reason"] };
@@ -174,9 +174,18 @@ export async function verifyEmailOtp(userId: string, emailRaw: string, code: str
       const changed = differs && u.emailVerifiedAt !== null;
       let unlinked = false;
       await tx.update(users).set({ email, emailVerifiedAt: new Date() }).where(eq(users.id, userId));
+      const link = await findActiveLink(userId, "email", tx);
+      if (differs && link) {
+        // il canale email segue l'indirizzo (conserva principale e data); se l'indirizzo e' attivo su un altro utente si scollega
+        const owner = await findOwnerOfExternal("email", email, tx);
+        if (owner && owner !== userId) unlinked = await revokeLink(userId, "email", tx);
+        else await tx.update(schema.channelLinks).set({ externalUserId: email, chatId: email }).where(eq(schema.channelLinks.id, link.id));
+      } else if (!link && u.emailVerifiedAt === null) {
+        // prima verifica: il canale email si collega da solo, non principale
+        await linkVerifiedEmail(tx, userId, email);
+      }
       if (differs) {
-        // l'indirizzo e' cambiato (verificato o no): il canale email non vale piu' e i link di recupero vecchi non si usano
-        unlinked = await revokeLink(userId, "email", tx);
+        // i link di recupero password vecchi non si usano piu'
         await tx
           .update(v)
           .set({ consumedAt: new Date() })

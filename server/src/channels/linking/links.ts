@@ -61,6 +61,18 @@ export async function insertActiveLink(
 }
 
 /**
+ * Collega l'email verificata come canale, non principale. Non fa nulla se l'utente ha gia' un link email attivo
+ * o se l'indirizzo e' attivo su un altro utente. Restituisce true se ha creato il link.
+ */
+export async function linkVerifiedEmail(tx: Tx, userId: string, email: string): Promise<boolean> {
+  if (await findActiveLink(userId, "email", tx)) return false;
+  const owner = await findOwnerOfExternal("email", email, tx);
+  if (owner && owner !== userId) return false;
+  await insertActiveLink(tx, { userId, provider: "email", externalUserId: email, primary: false });
+  return true;
+}
+
+/**
  * Revoca il link; se era primario il primo canale attivo rimasto diventa primario (docs/02 §4).
  * Con `outer` lavora nella transazione del chiamante. Le richieste di collegamento pendenti si annullano comunque.
  * Restituisce false se non c'era un link attivo.

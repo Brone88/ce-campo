@@ -36,7 +36,7 @@ interface ContactChangeProps {
   role: "player" | "gestore";
   /** Email o telefono attuali dell'account. */
   current: string;
-  /** Canale legato al recapito (email → Email, telefono → WhatsApp) oggi collegato. */
+  /** WhatsApp oggi collegato: conta solo per il telefono (l'email segue da sola il nuovo indirizzo). */
   channelLinked: boolean;
   channelsPath: string;
   hasPassword: boolean;
@@ -340,7 +340,7 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
       const parts =
         kind === "phone"
           ? [t("contactChange.done.phone"), wasLinked && t("contactChange.done.phone.unlinked"), role === "gestore" && t("contactChange.done.phone.gestore")]
-          : [t("contactChange.done.email"), hasPassword && t("contactChange.done.email.login"), wasLinked && t("contactChange.done.email.unlinked")];
+          : [t("contactChange.done.email"), hasPassword && t("contactChange.done.email.login")];
       const text = parts.filter(Boolean).join(" ");
       void qc.invalidateQueries({ queryKey: ME_KEY });
       void qc.invalidateQueries({ queryKey: ["me", "channels"] });
@@ -354,7 +354,7 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
         toast(text);
         return;
       }
-      setDone({ text, unlinked: wasLinked });
+      setDone({ text, unlinked: kind === "phone" && wasLinked });
       focusDone.current = true;
     });
   };
@@ -391,7 +391,7 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
             <InfoNote>{done.text}</InfoNote>
             {done.unlinked && (
               <ActionButton variant="tertiary" to={channelsPath}>
-                {t(kind === "phone" ? "channels.linkWhatsapp" : "channels.linkEmail")}
+                {t("channels.linkWhatsapp")}
               </ActionButton>
             )}
           </div>
@@ -460,7 +460,7 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
               )
             }
           </FieldBox>
-          {channelLinked && <InfoNote>{t(kind === "phone" ? "contactChange.warn.whatsapp" : "contactChange.warn.emailChannel")}</InfoNote>}
+          {kind === "phone" && channelLinked && <InfoNote>{t("contactChange.warn.whatsapp")}</InfoNote>}
           {kind === "phone" && role === "gestore" && <InfoNote>{t("contactChange.warn.gestore")}</InfoNote>}
           {kind === "email" && <InfoNote>{t("contactChange.warn.sessions")}</InfoNote>}
           <ActionButton type="submit" disabled={busy || (kind === "phone" ? value.trim().length < 6 : value.trim() === "")}>

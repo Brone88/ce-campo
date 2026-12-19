@@ -20,6 +20,7 @@ import { playerTrialEnd } from "../../domain/plans";
 import { db, schema } from "../../db/client";
 import { inShortOperation } from "../../channels/ops";
 import { requestEmailOtp, requestPhoneOtp, requestReauthOtp, verifyEmailOtp, verifyPhoneOtp, verifyReauthOtp, type OtpRequestResult, type OtpVerifyResult } from "../../channels/verify/otp";
+import { linkVerifiedEmail } from "../../channels/linking/links";
 import { notifyContactChange } from "../../channels/verify/change-notice";
 import { normalizePhone } from "../../channels/phone";
 import { syncStripeEmail } from "../../billing/customer";
@@ -408,6 +409,7 @@ export function authRouter(opts: AppOptions): Router {
             // (forse di chi ha pre-registrato l'email altrui) si toglie. Si ricrea da /recupera.
             await tx.update(users).set({ emailVerifiedAt: now }).where(eq(users.id, existing.id));
             await tx.delete(authMethods).where(and(eq(authMethods.userId, existing.id), eq(authMethods.type, "password")));
+            await linkVerifiedEmail(tx, existing.id, email);
           }
         });
         if (!existing.emailVerifiedAt) await destroyUserSessions(existing.id);
@@ -423,6 +425,7 @@ export function authRouter(opts: AppOptions): Router {
           .values({ role: "player", name: claims.name ?? email.split("@")[0]!, firstName: claims.given_name?.trim() || null, lastName: claims.family_name?.trim() || null, email, emailVerifiedAt: trusted ? new Date() : null, playerTrialStartedAt: new Date(), playerTrialEndsAt: playerTrialEnd(new Date()) })
           .returning({ id: users.id });
         await tx.insert(authMethods).values({ userId: u!.id, type: "google", googleSub: claims.sub!, label: "Google" });
+        if (trusted) await linkVerifiedEmail(tx, u!.id, email);
         return u!.id;
       });
       await createSession(req, res, userId);

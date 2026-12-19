@@ -208,6 +208,7 @@ export const app = {
   "channels.whatsappCode": "Invia questo codice {alAgent} su WhatsApp: {code}", // TODO(copy:app)
   "channels.openWhatsapp": "Apri WhatsApp", // TODO(copy:app)
   "channels.unavailable": "Non disponibile", // TODO(copy:app)
+  "channels.emailToVerify": "Da verificare", // TODO(copy:app)
   // Gestore: calendario e deleghe (UC18, UC31–UC33, UC28)
   "gestore.today": "Oggi", // TODO(copy:app): nel design «‹ Oggi ›» è un'unica stringa
   "gestore.prevLabel": "Precedente", // TODO(copy:app)
@@ -543,7 +544,6 @@ export const app = {
   "contactChange.new.label.phone": "Telefono", // TODO(copy:app)
   "contactChange.new.info": "Ti inviamo un codice al nuovo recapito. Finché non lo inserisci resta valido quello attuale.", // TODO(copy:app)
   "contactChange.warn.whatsapp": "Con il nuovo numero WhatsApp viene scollegato. Potrai ricollegarlo subito dopo.", // TODO(copy:app)
-  "contactChange.warn.emailChannel": "Con la nuova email il canale Email viene scollegato. Potrai ricollegarlo subito dopo.", // TODO(copy:app)
   "contactChange.warn.gestore": "Il nuovo numero diventa anche il recapito delle tue strutture: {agentName} chiamerà questo numero.", // TODO(copy:app)
   "contactChange.warn.sessions": "Dopo il cambio chiudiamo le sessioni aperte sugli altri dispositivi.", // TODO(copy:app)
   "contactChange.code.title": "Inserisci il codice", // TODO(copy:app)
@@ -555,7 +555,6 @@ export const app = {
   "contactChange.done.phone.gestore": "Le chiamate per le tue strutture arrivano ora a questo numero.", // TODO(copy:app)
   "contactChange.done.email": "Email aggiornata. Le sessioni sugli altri dispositivi sono state chiuse.", // TODO(copy:app)
   "contactChange.done.email.login": "Per accedere usa il nuovo indirizzo.", // TODO(copy:app)
-  "contactChange.done.email.unlinked": "Il canale Email è stato scollegato: se vuoi, ricollegalo.", // TODO(copy:app)
   "contactChange.err.password": "Password non corretta. Riprova.", // TODO(copy:app)
   "contactChange.err.expired": "Il codice è scaduto. Richiedine uno nuovo.", // TODO(copy:app)
   "contactChange.err.locked": "Troppi tentativi. Richiedi un nuovo codice.", // TODO(copy:app)

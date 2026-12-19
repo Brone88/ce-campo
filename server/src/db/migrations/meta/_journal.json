@@ -309,6 +309,13 @@
       "when": 1797680596082,
       "tag": "0043_contact_change",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797684686435,
+      "tag": "0044_email_channel_backfill",
+      "breakpoints": true
     }
   ]
 }

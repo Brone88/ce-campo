@@ -199,14 +199,22 @@ export function GestoreChannels() {
       <div className={`${g.stack} ${g.cols}`}>
         <StructurePicker />
         <div className={`${g.stack} ${g.colsGrid}`}>
-          {(data?.channels ?? []).map((c) => (
+          {(data?.channels ?? []).map((c) => {
+            const emailToVerify = c.provider === "email" && !c.linked && !c.available;
+            return (
             <section key={c.provider} className={g.card} data-provider={c.provider}>
               <h2 className={g.cardTitle}>{t(PROVIDER_LABEL[c.provider])}</h2>
               <div className={g.badges}>
-                <span className={g.badge}>{c.linked ? t("account.collegato") : t("gestore.channels.opzionale-non-collegato")}</span>
+                <span className={g.badge}>{c.linked ? t("account.collegato") : emailToVerify ? t("channels.emailToVerify") : t("gestore.channels.opzionale-non-collegato")}</span>
                 {c.isPrimary && <span className={`${g.badge} ${g.primary}`}>{t("account.canale-principale")}</span>}
               </div>
-              {!c.linked && !c.available && <p className={g.muted}>{t("channels.unavailable")}</p>}
+              {emailToVerify ? (
+                <ActionButton variant="tertiary" to="/gestore/account/sicurezza">
+                  {t("verify.email")}
+                </ActionButton>
+              ) : (
+                !c.linked && !c.available && <p className={g.muted}>{t("channels.unavailable")}</p>
+              )}
               {!c.linked && c.available && c.provider === "whatsapp" && <WhatsAppFlow onDone={refresh} label={link} />}
               {!c.linked && c.available && c.provider === "telegram" && <TelegramFlow onDone={refresh} label={link} />}
               {!c.linked && c.available && c.provider === "email" && (
@@ -218,7 +226,8 @@ export function GestoreChannels() {
                 {t("gestore.channels.usa-come-principale")}
               </ActionButton>
             </section>
-          ))}
+            );
+          })}
 
           {data && (
             <section className={g.card} data-provider="phone">

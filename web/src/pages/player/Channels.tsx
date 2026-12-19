@@ -153,6 +153,7 @@ export function Channels() {
       <div className={form.form}>
         {(channels.data?.channels ?? []).map((c) => {
           const excluded = c.provider === "whatsapp" && !!c.planExcluded;
+          const emailToVerify = c.provider === "email" && !c.linked && !c.available;
           return (
           <section key={c.provider} className={form.channelCard}>
             <h2 className={form.cardTitle}>{label[c.provider]}</h2>
@@ -165,14 +166,20 @@ export function Channels() {
               </>
             ) : (
               <>
-                <p className={form.status}>{c.linked ? t("account.collegato") : t("account.da-collegare")}</p>
+                <p className={form.status}>{c.linked ? t("account.collegato") : emailToVerify ? t("channels.emailToVerify") : t("account.da-collegare")}</p>
                 {c.isPrimary && <p className={form.status}>{t("account.canale-principale")}</p>}
                 {c.linked && !c.isPrimary && (
                   <ActionButton variant="tertiary" disabled={primary.isPending} onClick={() => primary.mutate(c.provider)}>
                     {t("account.usa-come-principale")}
                   </ActionButton>
                 )}
-                {!c.linked && !c.available && <p className={form.status}>{t("channels.unavailable")}</p>}
+                {emailToVerify ? (
+                  <ActionButton variant="tertiary" to="/account/verifiche">
+                    {t("verify.email")}
+                  </ActionButton>
+                ) : (
+                  !c.linked && !c.available && <p className={form.status}>{t("channels.unavailable")}</p>
+                )}
                 {!c.linked && c.available && c.provider === "telegram" && <TelegramFlow onDone={refresh} />}
                 {!c.linked && c.available && c.provider === "whatsapp" && <WhatsAppFlow onDone={refresh} />}
                 {!c.linked && c.available && c.provider === "email" && (

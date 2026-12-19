@@ -1,6 +1,7 @@
 /** Cambio di telefono e email (Trello #151): conferma d'identita', scollegamento dei canali legati, avvisi. */
+import { readFileSync } from "node:fs";
 import { hash } from "@node-rs/argon2";
-import { and, eq, isNull, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import request from "supertest";
 import { createHash } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,6 +46,8 @@ type Ctx = Awaited<ReturnType<typeof setup>>;
 const confirm = async (c: Ctx["agent"]) => expect((await c.post("/api/auth/reauth/password").send({ password: PASSWORD })).status).toBe(200);
 const links = async (userId: string) =>
   (await db.select().from(schema.channelLinks).where(eq(schema.channelLinks.userId, userId))).map((l) => `${l.provider}:${l.status}${l.isPrimary ? ":primary" : ""}`).sort();
+const emailLink = async (userId: string) =>
+  (await db.select().from(schema.channelLinks).where(and(eq(schema.channelLinks.userId, userId), eq(schema.channelLinks.provider, "email"), eq(schema.channelLinks.status, "active"))))[0]!;
 const userOf = async (id: string) => (await db.select().from(schema.users).where(eq(schema.users.id, id)))[0]!;
 
 async function changePhone(c: Ctx, base = "/api/auth/phone", phone = newPhone()) {
@@ -183,7 +186,7 @@ describe("cambio telefono", () => {
 });
 
 describe("cambio email", () => {
-  it("scollega solo Email, chiude le altre sessioni, invalida il link di recupero; avviso al vecchio indirizzo", async () => {
+  it("il canale Email passa al nuovo indirizzo, chiude le altre sessioni, invalida il link di recupero; avviso al vecchio indirizzo", async () => {
     const c = await setup();
     const other = await c.login();
     await request(app).post("/api/auth/password/forgot").send({ email: c.email });
@@ -192,7 +195,8 @@ describe("cambio email", () => {
     const ch = await changeEmail(c);
     expect((await ch.verify()).status).toBe(200);
     expect((await userOf(c.id)).email).toBe(ch.email);
-    expect(await links(c.id)).toEqual(["email:revoked", "telegram:active", "whatsapp:active:primary"]);
+    expect(await links(c.id)).toEqual(["email:active", "telegram:active", "whatsapp:active:primary"]);
+    expect(await emailLink(c.id)).toMatchObject({ externalUserId: ch.email, chatId: ch.email });
     expect((await c.agent.get("/api/me")).status).toBe(200);
     expect((await other.get("/api/me")).status).toBe(401);
     const reset = await db.select().from(schema.verifications).where(and(eq(schema.verifications.userId, c.id), eq(schema.verifications.kind, "password_reset")));
@@ -201,7 +205,78 @@ describe("cambio email", () => {
     expect(n.subject).toBe(EMAIL_CHANGED_SUBJECT);
     expect(n.html).not.toContain(ch.email);
     expect(n.html).toContain(`${ch.email[0]}•••@test.local`);
-    expect(n.html).toContain("Il canale Email è stato scollegato");
+  });
+
+  it("il principale resta tale: se e' l'email, segue il nuovo indirizzo", async () => {
+    const c = await setup();
+    await db.update(schema.channelLinks).set({ isPrimary: false }).where(and(eq(schema.channelLinks.userId, c.id), eq(schema.channelLinks.provider, "whatsapp")));
+    await db.update(schema.channelLinks).set({ isPrimary: true }).where(and(eq(schema.channelLinks.userId, c.id), eq(schema.channelLinks.provider, "email")));
+    const before = await emailLink(c.id);
+    await confirm(c.agent);
+    const ch = await changeEmail(c);
+    expect((await ch.verify()).status).toBe(200);
+    const after = await emailLink(c.id);
+    expect(after).toMatchObject({ id: before.id, externalUserId: ch.email, isPrimary: true });
+    expect(after.linkedAt).toEqual(before.linkedAt);
+  });
+
+  it("con il canale Email scollegato il cambio non lo ricollega", async () => {
+    const c = await setup();
+    await db.update(schema.channelLinks).set({ status: "revoked" }).where(and(eq(schema.channelLinks.userId, c.id), eq(schema.channelLinks.provider, "email")));
+    await confirm(c.agent);
+    const ch = await changeEmail(c);
+    expect((await ch.verify()).status).toBe(200);
+    expect(await links(c.id)).toEqual(["email:revoked", "telegram:active", "whatsapp:active:primary"]);
+  });
+
+  it("nuovo indirizzo attivo su un altro utente: la verifica riesce e il canale si scollega", async () => {
+    const c = await setup();
+    const other = await setup();
+    // l'indirizzo e' un vecchio link attivo dell'altro utente, non il suo recapito
+    const ghost = `${uniq()}@test.local`;
+    await db.update(schema.channelLinks).set({ externalUserId: ghost, chatId: ghost }).where(and(eq(schema.channelLinks.userId, other.id), eq(schema.channelLinks.provider, "email")));
+    await confirm(c.agent);
+    const ch = await changeEmail(c, ghost);
+    expect((await ch.verify()).status).toBe(200);
+    expect(lastEmail(c.email)!.html).toContain("Il canale Email è stato scollegato");
+    expect((await userOf(c.id)).email).toBe(ghost);
+    expect(await links(c.id)).toEqual(["email:revoked", "telegram:active", "whatsapp:active:primary"]);
+  });
+
+  it("prima verifica: collega il canale, non principale (anche con un indirizzo diverso)", async () => {
+    for (const different of [false, true]) {
+      const c = await setup();
+      await db.delete(schema.channelLinks).where(and(eq(schema.channelLinks.userId, c.id), eq(schema.channelLinks.provider, "email")));
+      await db.update(schema.users).set({ emailVerifiedAt: null }).where(eq(schema.users.id, c.id));
+      await confirm(c.agent);
+      const ch = await changeEmail(c, different ? undefined : c.email);
+      expect((await ch.verify()).status).toBe(200);
+      expect(await links(c.id)).toEqual(["email:active", "telegram:active", "whatsapp:active:primary"]);
+      expect(await emailLink(c.id)).toMatchObject({ externalUserId: ch.email, isPrimary: false });
+    }
+  });
+
+  it("prima verifica con l'indirizzo attivo su un altro utente: riesce, senza canale", async () => {
+    const c = await setup();
+    const other = await setup();
+    await db.delete(schema.channelLinks).where(and(eq(schema.channelLinks.userId, c.id), eq(schema.channelLinks.provider, "email")));
+    await db.update(schema.users).set({ emailVerifiedAt: null }).where(eq(schema.users.id, c.id));
+    const ghost = `${uniq()}@test.local`;
+    await db.update(schema.channelLinks).set({ externalUserId: ghost, chatId: ghost }).where(and(eq(schema.channelLinks.userId, other.id), eq(schema.channelLinks.provider, "email")));
+    await confirm(c.agent);
+    const ch = await changeEmail(c, ghost);
+    expect((await ch.verify()).status).toBe(200);
+    expect((await userOf(c.id)).emailVerifiedAt).not.toBeNull();
+    expect(await links(c.id)).toEqual(["telegram:active", "whatsapp:active:primary"]);
+  });
+
+  it("riverifica dello stesso indirizzo: nessun effetto sui canali", async () => {
+    const c = await setup();
+    await db.update(schema.channelLinks).set({ status: "revoked" }).where(and(eq(schema.channelLinks.userId, c.id), eq(schema.channelLinks.provider, "email")));
+    await confirm(c.agent);
+    const ch = await changeEmail(c, c.email);
+    expect((await ch.verify()).status).toBe(200);
+    expect(await links(c.id)).toEqual(["email:revoked", "telegram:active", "whatsapp:active:primary"]);
   });
 
   it("un avviso che non parte non fa fallire il cambio", async () => {
@@ -421,5 +496,50 @@ describe("conferma d'identita' con Google", () => {
     const res = await request(app).get(`/api/auth/google/callback?error=access_denied&state=${st2}`).set("Cookie", cookie);
     expect(res.headers.location).toBe(webUrl("/accedi"));
     expect(state).toBeTruthy();
+  });
+});
+
+describe("migrazione 0044: canale email per chi ha l'email verificata", () => {
+  const sqlText = readFileSync(new URL("../../src/db/migrations/0044_email_channel_backfill.sql", import.meta.url), "utf8");
+  class Rollback extends Error {}
+
+  it("collega i verificati senza link, salta scollegati, gia' collegati, non verificati e indirizzi occupati", async () => {
+    const mk = async (verified: boolean) => {
+      const email = `${uniq()}@test.local`;
+      const [u] = await db.insert(schema.users).values({ role: "player", name: "M", email, emailVerifiedAt: verified ? new Date() : null }).returning();
+      return { id: u!.id, email };
+    };
+    const incluso = await mk(true);
+    const nonVerificato = await mk(false);
+    const giaCollegato = await mk(true);
+    const scollegato = await mk(true);
+    const occupato = await mk(true);
+    const vecchioIndirizzo = await mk(true); // link revocato con un altro indirizzo: va collegato
+    const altro = await mk(true);
+    await db.insert(schema.channelLinks).values([
+      { userId: giaCollegato.id, provider: "email", externalUserId: giaCollegato.email, chatId: giaCollegato.email, isPrimary: true },
+      { userId: scollegato.id, provider: "email", status: "revoked", externalUserId: scollegato.email, chatId: scollegato.email },
+      { userId: altro.id, provider: "email", externalUserId: occupato.email, chatId: occupato.email },
+      { userId: vecchioIndirizzo.id, provider: "email", status: "revoked", externalUserId: `${uniq()}@test.local`, chatId: "x" },
+    ]);
+    const ids = [incluso, nonVerificato, giaCollegato, scollegato, occupato, vecchioIndirizzo].map((x) => x.id);
+    let rows: (typeof schema.channelLinks.$inferSelect)[] = [];
+    await db
+      .transaction(async (tx) => {
+        for (const stmt of sqlText.split("--> statement-breakpoint")) await tx.execute(sql.raw(stmt));
+        rows = await tx.select().from(schema.channelLinks).where(and(inArray(schema.channelLinks.userId, ids), eq(schema.channelLinks.provider, "email"), eq(schema.channelLinks.status, "active")));
+        throw new Rollback();
+      })
+      .catch((e) => {
+        if (!(e instanceof Rollback)) throw e;
+      });
+    const by = (id: string) => rows.filter((r) => r.userId === id);
+    expect(by(incluso.id)).toMatchObject([{ externalUserId: incluso.email, chatId: incluso.email, isPrimary: false }]);
+    expect(by(vecchioIndirizzo.id)).toHaveLength(1);
+    expect(by(giaCollegato.id)).toHaveLength(1);
+    expect(by(giaCollegato.id)[0]!.isPrimary).toBe(true);
+    expect(by(nonVerificato.id)).toHaveLength(0);
+    expect(by(scollegato.id)).toHaveLength(0);
+    expect(by(occupato.id)).toHaveLength(0);
   });
 });

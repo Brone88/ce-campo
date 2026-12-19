@@ -20,11 +20,13 @@ const me = {
   structures: [{ id: uuid(2), name: "Circolo degli Ulivi", status: "active", serviceState: "trial" }],
 };
 
-const channelsOf = (primary: "whatsapp" | "phone") => ({
+type EmailState = { linked: boolean; available: boolean };
+
+const channelsOf = (primary: "whatsapp" | "phone", email: EmailState = { linked: false, available: true }) => ({
   channels: [
     { provider: "whatsapp", linked: true, available: true, isPrimary: primary === "whatsapp", linkedAt: "2026-11-01T10:00:00.000Z" },
     { provider: "telegram", linked: false, available: true, isPrimary: false, linkedAt: null },
-    { provider: "email", linked: false, available: true, isPrimary: false, linkedAt: null },
+    { provider: "email", ...email, isPrimary: false, linkedAt: email.linked ? "2026-11-01T10:00:00.000Z" : null },
   ],
   primary,
   phone: { verified: true, isPrimary: primary === "phone" },
@@ -32,11 +34,11 @@ const channelsOf = (primary: "whatsapp" | "phone") => ({
   callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] },
 });
 
-function stubFetch(primary: "whatsapp" | "phone") {
+function stubFetch(primary: "whatsapp" | "phone", email?: EmailState) {
   const fn = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/api/me")) return new Response(JSON.stringify(me), { status: 200 });
-    if (url.includes("/api/gestore/channels")) return new Response(JSON.stringify(channelsOf(primary)), { status: 200 });
+    if (url.includes("/api/gestore/channels")) return new Response(JSON.stringify(channelsOf(primary, email)), { status: 200 });
     return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
   });
   vi.stubGlobal("fetch", fn);
@@ -93,5 +95,37 @@ describe("canali del gestore: telefono come principale", () => {
     expect(card.getByRole("button", { name: "Usa come principale" })).toBeDisabled();
     expect(screen.getByText(/Queste fasce riguardano solo le chiamate/)).not.toBeVisible();
     expect(screen.getAllByRole("button", { name: "Informazioni" }).length).toBeGreaterThan(0);
+  });
+});
+
+const emailCard = async () => {
+  await screen.findByText("Telefono");
+  const card = document.querySelector<HTMLElement>('[data-provider="email"]');
+  expect(card).not.toBeNull();
+  return card!;
+};
+
+describe("canali del gestore: email", () => {
+  test("email non verificata: «Da verificare», link alla sicurezza, niente «Non disponibile»", async () => {
+    stubFetch("phone", { linked: false, available: false });
+    renderChannels();
+    const card = await emailCard();
+    expect(card).toHaveTextContent("Da verificare");
+    expect(card).not.toHaveTextContent("Non disponibile");
+    expect(card).not.toHaveTextContent("Opzionale");
+    const link = card.querySelector("a");
+    expect(link).toHaveTextContent("Verifica la tua email");
+    expect(link).toHaveAttribute("href", "/gestore/account/sicurezza");
+    expect(within(card).getByRole("button", { name: "Usa come principale" })).toBeDisabled();
+  });
+
+  test("email collegata, non principale: «Collegato» e «Usa come principale» attivo", async () => {
+    stubFetch("phone", { linked: true, available: true });
+    renderChannels();
+    const card = await emailCard();
+    expect(card).toHaveTextContent("Collegato");
+    expect(card).not.toHaveTextContent("Da verificare");
+    expect(card.querySelector("a")).toBeNull();
+    await waitFor(() => expect(within(card).getByRole("button", { name: "Usa come principale" })).toBeEnabled());
   });
 });

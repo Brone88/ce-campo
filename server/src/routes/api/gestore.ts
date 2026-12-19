@@ -33,7 +33,7 @@ import { db, schema } from "../../db/client";
 import { bus } from "../../domain/ports";
 import { markAlertAcked } from "../../channels/push-ack";
 import { bookingNoticeFor } from "../../channels/booking-notice";
-import { findOwnerOfExternal, insertActiveLink } from "../../channels/linking/links";
+import { linkVerifiedEmail } from "../../channels/linking/links";
 import { requestPhoneOtp, verifyPhoneOtp } from "../../channels/verify/otp";
 import { afterPhoneVerified, assertPhoneChangeAllowed } from "./auth";
 import { domainConfig } from "../../domain/config";
@@ -195,9 +195,7 @@ export function gestoreRouter(opts: AppOptions): Router {
           await tx.insert(structureMembers).values({ structureId: invite.structureId, userId: u!.id }).onConflictDoNothing();
           await startStructureTrialIfSetup(tx, invite.structureId); // struttura gia' attiva: con il gestore registrato parte la prova (D61)
           // L'email dell'invito e' gia' verificata: canale collegato, ma non primario (il primario resta il telefono).
-          // Se un vecchio link attivo con questa email e' rimasto a un altro utente (email cambiata), non lo si duplica.
-          const owner = await findOwnerOfExternal("email", b.email, tx);
-          if (!owner || owner === u!.id) await insertActiveLink(tx, { userId: u!.id, provider: "email", externalUserId: b.email, primary: false });
+          await linkVerifiedEmail(tx, u!.id, b.email);
           // L'invito usato chiude anche gli altri inviti pendenti della stessa struttura.
           await tx.delete(idempotencyKeys).where(and(eq(idempotencyKeys.scope, "manager_invite"), sql`${idempotencyKeys.response}->>'structureId' = ${invite.structureId}`));
           await tx.insert(eventsAudit).values({

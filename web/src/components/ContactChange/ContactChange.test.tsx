@@ -200,19 +200,20 @@ describe("ContactChange: senza password (Google)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  test("email: la conferma finisce con esito e canale Email scollegato", async () => {
+  test("email: la conferma finisce con esito e canale Email resta collegato e senza avvisi", async () => {
     const calls = stub({});
     setup({ kind: "email", current: "luca@example.com", hasPassword: false, channelLinked: true, channelsPath: "/account/canali" });
     await click("Cambia email");
     await type("Codice di conferma", "123456");
     await click("Continua");
     await type("Email", "Nuova@Example.com");
+    expect(screen.queryByText(/canale Email/)).toBeNull();
     await click("Invia il codice");
     await type("Codice", "654321");
     await click("Verifica codice");
     expect(await outcome()).toHaveTextContent("Email aggiornata.");
-    expect(await outcome()).toHaveTextContent("Il canale Email è stato scollegato");
-    expect(screen.getByRole("link", { name: "Collega Email" })).toBeInTheDocument();
+    expect(await outcome()).not.toHaveTextContent("scollegato");
+    expect(screen.queryByRole("link", { name: /Collega/ })).toBeNull();
     expect(calls.find((c) => c.path === "/api/auth/email/otp/verify")?.body).toEqual({ email: "nuova@example.com", code: "654321" });
   });
 });
