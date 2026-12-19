@@ -11,13 +11,18 @@ import {
   PasswordResetSchema,
   PhoneOtpRequestSchema,
   PhoneOtpVerifySchema,
+  ReauthOtpVerifySchema,
+  ReauthPasswordSchema,
   RegisterRequestSchema,
 } from "@cecampo/shared";
 import { brand, env } from "../../config/env";
 import { playerTrialEnd } from "../../domain/plans";
 import { db, schema } from "../../db/client";
 import { inShortOperation } from "../../channels/ops";
-import { requestEmailOtp, requestPhoneOtp, verifyEmailOtp, verifyPhoneOtp, type OtpRequestResult, type OtpVerifyResult } from "../../channels/verify/otp";
+import { requestEmailOtp, requestPhoneOtp, requestReauthOtp, verifyEmailOtp, verifyPhoneOtp, verifyReauthOtp, type OtpRequestResult, type OtpVerifyResult } from "../../channels/verify/otp";
+import { notifyContactChange } from "../../channels/verify/change-notice";
+import { normalizePhone } from "../../channels/phone";
+import { syncStripeEmail } from "../../billing/customer";
 import { sendEmail } from "../../metering/providers/resend";
 import { requireUser } from "../../http/auth";
 import { cancelPendingDeletion } from "../../domain/account";
@@ -26,7 +31,7 @@ import type { AppOptions } from "../../http/options";
 import { isMaintenance } from "../../domain/maintenance";
 import { assertNotInMaintenance } from "../../http/maintenance";
 import { limiter } from "../../http/ratelimit";
-import { createSession, destroySession, destroyUserSessions } from "../../http/session";
+import { SESSION_COOKIE, assertRecentReauth, createSession, destroySession, destroyUserSessions, markReauth } from "../../http/session";
 import { httpError, parse, requireUserId } from "../../http/util";
 
 const { users, authMethods, verifications } = schema;
@@ -58,14 +63,31 @@ function otpRequestResponse(r: OtpRequestResult, res: import("express").Response
 function otpVerifyResponse(r: OtpVerifyResult, res: import("express").Response, onOk?: () => Promise<unknown>) {
   if (r.ok) return Promise.resolve(onOk?.()).then(() => res.json({ ok: true }));
   if (r.reason === "send_failed") return res.status(502).json({ error: "send_failed" });
-  const status = r.reason === "locked" ? 429 : r.reason === "expired" ? 410 : r.reason === "not_found" ? 404 : r.reason === "email_in_use" ? 409 : 400;
+  const status = r.reason === "locked" ? 429 : r.reason === "expired" ? 410 : r.reason === "not_found" ? 404 : r.reason === "email_in_use" || r.reason === "phone_in_use" ? 409 : 400;
   return res.status(status).json({ error: r.reason });
 }
 
-async function normalizeNewEmail(userId: string, requested: string | undefined) {
+/** Cambiare un telefono gia' verificato richiede una conferma d'identita' recente della sessione. */
+export async function assertPhoneChangeAllowed(req: Request, phoneRaw: string): Promise<void> {
+  const phone = normalizePhone(phoneRaw);
+  if (!phone) return; // numero non valido: lo rifiuta la richiesta dell'OTP
+  const [u] = await db.select({ p: users.phoneE164, at: users.phoneVerifiedAt }).from(users).where(eq(users.id, requireUserId(req)));
+  if (u?.at && u.p && u.p !== phone) await assertRecentReauth(req);
+}
+
+/** Dopo la verifica di un nuovo telefono: avviso se era un cambio. Mai bloccante. */
+export async function afterPhoneVerified(userId: string, phoneRaw: string, r: Extract<OtpVerifyResult, { ok: true }>): Promise<void> {
+  if (!r.changed) return;
+  const [u] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId));
+  await notifyContactChange({ userId, kind: "phone", previousEmail: null, newValue: normalizePhone(phoneRaw) ?? phoneRaw, unlinked: r.unlinked, role: u?.role ?? "player" });
+}
+
+async function normalizeNewEmail(req: Request, userId: string, requested: string | undefined) {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
   if (!u) throw httpError(401, "unauthenticated");
   if (requested && requested !== u.email) {
+    // qualunque indirizzo diverso dall'attuale (anche se questo non e' verificato) vuole la conferma d'identita'
+    await assertRecentReauth(req);
     const [taken] = await db.select({ id: users.id }).from(users).where(and(eq(users.email, requested), ne(users.id, userId)));
     if (taken) throw httpError(409, "email_in_use");
     // Il nuovo indirizzo resta nel record di verifica (target): users.email cambia solo a OTP verificato (docs/02 §2.2).
@@ -128,7 +150,7 @@ export function authRouter(opts: AppOptions): Router {
   r.post("/email/otp/request", otpLimit, requireUser, async (req, res) => {
     const userId = requireUserId(req);
     const body = parse(EmailOtpRequestSchema, req.body ?? {});
-    const email = await normalizeNewEmail(userId, body.email);
+    const email = await normalizeNewEmail(req, userId, body.email);
     otpRequestResponse(await requestEmailOtp(userId, email), res);
   });
 
@@ -147,17 +169,60 @@ export function authRouter(opts: AppOptions): Router {
         .limit(1);
       target = pending?.target ?? u!.email;
     }
-    await otpVerifyResponse(await verifyEmailOtp(userId, target, body.code), res);
+    const out = await verifyEmailOtp(userId, target, body.code);
+    await otpVerifyResponse(out, res, async () => {
+      if (!out.ok) return;
+      // indirizzo diverso da prima (verificato o no): le altre sessioni si chiudono, questa resta
+      if (out.previous !== null && out.previous !== target.trim().toLowerCase()) {
+        await destroyUserSessions(userId, req.cookies?.[SESSION_COOKIE]).catch((e) => console.error("[auth] sessioni non chiuse:", (e as Error).message));
+        await syncStripeEmail(userId);
+      }
+      if (out.changed) await notifyContactChange({ userId, kind: "email", previousEmail: out.previous, newValue: target.trim().toLowerCase(), unlinked: out.unlinked, role: "player" });
+    });
+  });
+
+  /* ───────── Conferma d'identita' (password o codice) per cambiare i recapiti ───────── */
+
+  const passwordMethodOf = async (userId: string) =>
+    (await db.select().from(authMethods).where(and(eq(authMethods.userId, userId), eq(authMethods.type, "password"))))[0];
+
+  r.post("/reauth/password", strict, requireUser, async (req, res) => {
+    const userId = requireUserId(req);
+    const body = parse(ReauthPasswordSchema, req.body);
+    const m = await passwordMethodOf(userId);
+    if (!m?.passwordHash) throw httpError(409, "no_password");
+    // 400 e non 401: il client legge 401 come sessione scaduta
+    if (!(await verify(m.passwordHash, body.password).catch(() => false))) throw httpError(400, "invalid_password");
+    await markReauth(req);
+    res.json({ ok: true });
+  });
+
+  r.post("/reauth/otp/request", otpLimit, requireUser, async (req, res) => {
+    const userId = requireUserId(req);
+    if (await passwordMethodOf(userId)) throw httpError(409, "password_required");
+    const [u] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId));
+    otpRequestResponse(await requestReauthOtp(userId, u!.email), res);
+  });
+
+  r.post("/reauth/otp/verify", otpLimit, requireUser, async (req, res) => {
+    const userId = requireUserId(req);
+    const body = parse(ReauthOtpVerifySchema, req.body);
+    if (await passwordMethodOf(userId)) throw httpError(409, "password_required");
+    const [u] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId));
+    await otpVerifyResponse(await verifyReauthOtp(userId, u!.email, body.code), res, () => markReauth(req));
   });
 
   r.post("/phone/otp/request", otpLimit, requireUser, async (req, res) => {
     const body = parse(PhoneOtpRequestSchema, req.body);
+    await assertPhoneChangeAllowed(req, body.phone);
     otpRequestResponse(await requestPhoneOtp(requireUserId(req), body.phone), res);
   });
 
   r.post("/phone/otp/verify", otpLimit, requireUser, async (req, res) => {
     const body = parse(PhoneOtpVerifySchema, req.body);
-    await otpVerifyResponse(await verifyPhoneOtp(requireUserId(req), body.phone, body.code), res);
+    const userId = requireUserId(req);
+    const out = await verifyPhoneOtp(userId, body.phone, body.code);
+    await otpVerifyResponse(out, res, () => (out.ok ? afterPhoneVerified(userId, body.phone, out) : Promise.resolve()));
   });
 
   /* ───────── Recupero password via link ───────── */

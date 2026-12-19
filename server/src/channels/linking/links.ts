@@ -60,12 +60,13 @@ export async function insertActiveLink(
   return row!;
 }
 
-/** Revoca il link; se era primario il primo canale attivo rimasto diventa primario (docs/02 §4). */
-export async function revokeLink(userId: string, provider: LinkProvider): Promise<boolean> {
-  return defaultDb.transaction(async (tx) => {
-    const link = await findActiveLink(userId, provider, tx);
-    if (!link) return false;
-    await tx.update(channelLinks).set({ status: "revoked", isPrimary: false, revokedAt: new Date() }).where(eq(channelLinks.id, link.id));
+/**
+ * Revoca il link; se era primario il primo canale attivo rimasto diventa primario (docs/02 §4).
+ * Con `outer` lavora nella transazione del chiamante. Le richieste di collegamento pendenti si annullano comunque.
+ * Restituisce false se non c'era un link attivo.
+ */
+export async function revokeLink(userId: string, provider: LinkProvider, outer?: Tx): Promise<boolean> {
+  const run = async (tx: Tx) => {
     // le richieste di collegamento esistono solo per telegram e whatsapp
     if (provider !== "email") {
       await tx
@@ -79,6 +80,9 @@ export async function revokeLink(userId: string, provider: LinkProvider): Promis
           ),
         );
     }
+    const link = await findActiveLink(userId, provider, tx);
+    if (!link) return false;
+    await tx.update(channelLinks).set({ status: "revoked", isPrimary: false, revokedAt: new Date() }).where(eq(channelLinks.id, link.id));
     if (link.isPrimary) {
       // al gestore l'email non passa mai in automatico a primaria: se resta solo quella, il primario e' il telefono (D2 bis)
       const [u] = await tx.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, userId));
@@ -98,7 +102,8 @@ export async function revokeLink(userId: string, provider: LinkProvider): Promis
       if (next) await tx.update(channelLinks).set({ isPrimary: true }).where(eq(channelLinks.id, next.id));
     }
     return true;
-  });
+  };
+  return outer ? run(outer) : defaultDb.transaction((tx) => run(tx));
 }
 
 /** Imposta il canale primario (solo se collegato e attivo). */

@@ -31,6 +31,7 @@ import { GestoreStructure } from "./pages/gestore/Structure";
 import { GestoreFields } from "./pages/gestore/Fields";
 import { GestoreNoticeForm, GestoreNotices } from "./pages/gestore/Notices";
 import { GestoreChannels } from "./pages/gestore/Channels";
+import { GestoreSecurity } from "./pages/gestore/Security";
 import { GestoreSubscription } from "./pages/gestore/Subscription";
 import { GestoreRegister } from "./pages/gestore/Register";
 import { GestoreVerifiche } from "./pages/gestore/Verifiche";
@@ -100,6 +101,7 @@ export const routes: AppRoute[] = [
   { path: "/gestore/account/avvisi", element: <GestoreNotices />, access: "gestore" },
   { path: "/gestore/account/avvisi/nuovo", element: <GestoreNoticeForm />, access: "gestore" },
   { path: "/gestore/account/canali", element: <GestoreChannels />, access: "gestore" },
+  { path: "/gestore/account/sicurezza", element: <GestoreSecurity />, access: "gestore" },
   // Registrazione anonima: dopo l'invio ha già una sessione, quindi non usa la guardia «guest»
   { path: "/gestore/registrazione", element: <UnlessMaintenance role="gestore"><GestoreRegister /></UnlessMaintenance> },
   { path: "/gestore/verifiche", element: <GestoreVerifiche />, access: "gestore" },

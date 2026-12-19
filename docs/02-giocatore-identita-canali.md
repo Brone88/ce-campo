@@ -146,14 +146,14 @@ Sotto l'elenco: campo «Codice» (`— — — — — —`) e il messaggio «Co
 - Il codice è legato a utente, indirizzo e finalità (`email_verify`). Un reinvio o la correzione
   dell'indirizzo invalida i codici precedenti. Si salva solo l'hash.
 - Persistente su DB (`verifications`), non in memoria come nella demo precedente.
-- Cambiare l'email azzera `emailVerified` finché il nuovo indirizzo non è confermato.
+- Cambiare l'email (D68): il vecchio indirizzo resta valido e verificato finché il nuovo non è confermato con il codice.
 
 **2. Telefono, OTP via Telnyx Verify** (REG UX-03/04)
 
 - Numero in formato E.164 normalizzato; distinguere «inserito» da «verificato». Lo stato diventa verificato
   solo alla conferma del codice, non quando Telnyx accetta l'invio.
 - Un numero già verificato su un altro account è rifiutato senza rivelare quale.
-- Limiti ai tentativi di invio e verifica. Il cambio numero richiede una nuova verifica.
+- Limiti ai tentativi di invio e verifica. Il cambio numero richiede la conferma d'identità e una nuova verifica (D68).
 - L'OTP telefonico resta necessario anche con SPID/CIE: i due requisiti hanno scopi diversi (possesso del
   recapito e identità personale).
 - Il telefono verificato **non** collega WhatsApp (§6.1).
@@ -231,6 +231,8 @@ Il giocatore **può sempre parlare** con l'agente: chiedere informazioni, prepar
 
 - Email, telefono e identità sono mostrati come tre verifiche **separate**. Per l'identità si può mostrare il
   metodo usato (SPID o CIE).
+- **Cambio di telefono ed email (D68):** «Cambia» accanto al recapito verificato → conferma d'identità (password, o codice
+  sull'email attuale per chi ha solo Google) → nuovo recapito → codice. Le stesse regole valgono per il gestore.
 - Non c'è una lista «Preferiti campi» nell'Account: la ricerca si precompila dall'ultima selezione compatibile.
 - «Dati e sicurezza» gestisce anche Google (collega / scollega), passkey (nome, data di creazione, ultimo uso,
   aggiungi / rimuovi) ed email e password.
@@ -267,6 +269,7 @@ Regole:
   l'email invia comunicazioni, non è una chat con l'agente.
 - Scollegare un canale (con conferma) non cancella account, storico o altri canali. Se si scollega il
   principale, il primo canale collegato rimasto diventa principale.
+- Il cambio del telefono scollega WhatsApp e il cambio dell'email scollega il canale Email; Telegram resta (D68).
 - **Web Push è sempre attivo, in aggiunta al canale principale** (unica eccezione, D53: le verifiche e le richieste di
   spostamento al gestore con canale principale WhatsApp o Telegram vanno prima in push, e il messaggio parte solo se
   nessun dispositivo conferma la ricezione entro `GESTORE_PUSH_ACK_SECONDS`). Non è una card e non compare in UC24. Il

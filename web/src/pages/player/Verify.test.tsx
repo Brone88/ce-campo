@@ -143,6 +143,32 @@ describe("Verify: account", () => {
   });
 });
 
+describe("Verify: cambio recapiti", () => {
+  test("nell'account email e telefono verificati hanno «Cambia»", () => {
+    me = meWith({ email: true, phone: true, identity: false });
+    renderVerify("/account/verifiche");
+    expect(screen.getByRole("button", { name: "Cambia email" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cambia telefono" })).toBeInTheDocument();
+    expect(screen.queryByText("Inserisci il codice ricevuto")).not.toBeInTheDocument();
+  });
+
+  test("con l'email non verificata «Cambia email» sta sotto il modulo del codice", () => {
+    me = meWith({ email: false, phone: true, identity: false });
+    renderVerify("/account/verifiche");
+    expect(screen.getByRole("button", { name: "Cambia email" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Invia il codice" })).toBeInTheDocument();
+  });
+
+  test("il wizard non ha «Cambia»", () => {
+    me = meWith({ email: true, phone: true, identity: false });
+    renderVerify("/verifiche?passo=altre");
+    expect(screen.queryByRole("button", { name: /^Cambia/ })).not.toBeInTheDocument();
+    me = meWith({ email: false, phone: false, identity: false });
+    renderVerify("/verifiche");
+    expect(screen.queryByRole("button", { name: /^Cambia/ })).not.toBeInTheDocument();
+  });
+});
+
 describe("Verify: ritorno da SPID", () => {
   test("partito dall'account, /verifiche?identity=ok torna su /account/verifiche con il menu", async () => {
     setVerifyContext();

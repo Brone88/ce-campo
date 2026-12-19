@@ -121,7 +121,7 @@ describe.skipIf(!url)("channels with a real database", () => {
     expect(await M.otp.requestEmailOtp(u.id, email)).toMatchObject({ ok: false, reason: "cooldown" });
     const code = lastEmailCode(email)!;
     expect(await M.otp.verifyEmailOtp(u.id, email, code === "000000" ? "111111" : "000000")).toEqual({ ok: false, reason: "invalid_code" });
-    expect(await M.otp.verifyEmailOtp(u.id, email, code)).toEqual({ ok: true });
+    expect(await M.otp.verifyEmailOtp(u.id, email, code)).toEqual({ ok: true, changed: false, previous: email, unlinked: false });
     expect(await M.otp.verifyEmailOtp(u.id, email, code)).toMatchObject({ ok: false });
     const [row] = await M.db.select().from(M.schema.users).where(eq(M.schema.users.id, u.id));
     expect(row!.emailVerifiedAt).not.toBeNull();

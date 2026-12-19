@@ -40,6 +40,11 @@ export type EmailOtpRequest = z.infer<typeof EmailOtpRequestSchema>;
 export const EmailOtpVerifySchema = z.object({ code: code6, email: email.optional() });
 export type EmailOtpVerify = z.infer<typeof EmailOtpVerifySchema>;
 
+export const ReauthPasswordSchema = z.object({ password: z.string().min(1).max(200) });
+export type ReauthPassword = z.infer<typeof ReauthPasswordSchema>;
+export const ReauthOtpVerifySchema = z.object({ code: code6 });
+export type ReauthOtpVerify = z.infer<typeof ReauthOtpVerifySchema>;
+
 export const PhoneOtpRequestSchema = z.object({ phone: z.string().trim().min(6).max(24) });
 export type PhoneOtpRequest = z.infer<typeof PhoneOtpRequestSchema>;
 export const PhoneOtpVerifySchema = z.object({ phone: z.string().trim().min(6).max(24), code: z.string().regex(/^\d{4,8}$/) });

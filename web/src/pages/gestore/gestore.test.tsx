@@ -1058,6 +1058,14 @@ describe("card del piano nella sidebar (da 1024px)", () => {
     expect(screen.queryByText(/giorni rimanenti/)).toBeNull();
   });
 
+  test("l'account ha la riga «Dati e sicurezza» verso /gestore/account/sicurezza", async () => {
+    stubQueries({ [SHELL_QUERY]: false });
+    stubFetch(svc({}));
+    renderApp(<GestoreAccount />);
+    expect(await screen.findByText("Email e telefono dell’account")).toBeInTheDocument();
+    expect(screen.getByText("Dati e sicurezza").closest("a")).toHaveAttribute("href", "/gestore/account/sicurezza");
+  });
+
   test("sotto 1024px la card non è nella sidebar", async () => {
     stubQueries({ [SHELL_QUERY]: false });
     stubFetch(svc({}));

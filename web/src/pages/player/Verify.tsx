@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { ContactChange } from "../../components/ContactChange/ContactChange";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
@@ -18,20 +19,23 @@ interface StepProps {
   index: number;
   done: boolean;
   title: string;
-  sub: string;
+  sub?: string;
+  /** Solo a passo completato (account): il valore attuale e il cambio. */
+  detail?: ReactNode;
   children?: ReactNode;
 }
 
-export function Step({ index, done, title, sub, children }: StepProps) {
+export function Step({ index, done, title, sub, detail, children }: StepProps) {
   return (
     <section className={`${form.step} ${done ? form.done : ""}`}>
       <div className={form.stepHead}>
         <span className={form.stepNumber}>{index}</span>
         <div>
           <h2 className={form.stepTitle}>{title}</h2>
-          <p className={form.stepSub}>{sub}</p>
+          {sub && <p className={form.stepSub}>{sub}</p>}
         </div>
       </div>
+      {done && detail}
       {!done && children}
     </section>
   );
@@ -45,7 +49,7 @@ interface OtpFormProps {
 }
 
 /** Richiesta del codice e verifica: lo stesso schema per email e telefono. */
-function OtpForm({ withPhone, onRequest, onVerify, onVerified }: OtpFormProps) {
+export function OtpForm({ withPhone, onRequest, onVerify, onVerified }: OtpFormProps) {
   const t = useCopy();
   const toast = useToast();
   const [phone, setPhone] = useState("");
@@ -108,6 +112,14 @@ function OtpForm({ withPhone, onRequest, onVerify, onVerified }: OtpFormProps) {
   );
 }
 
+/** «Cambia» di email o telefono del giocatore: legge i canali per sapere quale cadrebbe col cambio. */
+function PlayerContactChange({ kind, current, hasPassword, hideCurrent }: { kind: "email" | "phone"; current: string; hasPassword: boolean; hideCurrent?: boolean }) {
+  const channels = useQuery({ queryKey: ["me", "channels"], queryFn: () => api.me.channels() });
+  const provider = kind === "email" ? "email" : "whatsapp";
+  const linked = !!channels.data?.channels.some((c) => c.provider === provider && c.linked);
+  return <ContactChange kind={kind} role="player" current={current} channelLinked={linked} channelsPath="/account/canali" hasPassword={hasPassword} hideCurrent={hideCurrent} />;
+}
+
 /**
  * UC26 Stato 2 e 3: verifica di email, telefono e identità (SPID o CIE), poi «Sei pronto a prenotare.»
  * Il wizard (`/verifiche`, senza menu) ha due passi: il telefono con «Continua», poi (`?passo=altre`) email e
@@ -157,17 +169,34 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
   }, [backToPhone, navigate]);
 
   const refresh = () => void qc.invalidateQueries({ queryKey: ME_KEY });
+  const hasPassword = !!me?.authMethods.some((m) => m.type === "password");
   if (!me || resume || backToPhone) return null;
   const v = me.verification;
   const Frame = account ? PlayerFrame : PlainFrame;
 
+  const change = (kind: "email" | "phone", hideCurrent?: boolean) => (
+    <PlayerContactChange kind={kind} current={(kind === "email" ? me.user.email : me.user.phone) ?? ""} hasPassword={hasPassword} hideCurrent={hideCurrent} />
+  );
   const emailStep = (index: number) => (
-    <Step index={index} done={v.email} title={v.email ? t("register.email-verificata") : t("verify.email")} sub={t("register.inserisci-il-codice-ricevuto")}>
+    <Step
+      index={index}
+      done={v.email}
+      title={v.email ? t("register.email-verificata") : t("verify.email")}
+      sub={account && v.email ? undefined : t("register.inserisci-il-codice-ricevuto")}
+      detail={account ? change("email") : undefined}
+    >
       <OtpForm onRequest={() => api.auth.emailOtpRequest({})} onVerify={(code) => api.auth.emailOtpVerify({ code })} onVerified={refresh} />
+      {account && change("email", true)}
     </Step>
   );
   const phoneStep = (index: number) => (
-    <Step index={index} done={v.phone} title={v.phone ? t("verify.phoneVerified") : t("register.conferma-il-telefono")} sub={t("register.inserisci-il-codice-ricevuto")}>
+    <Step
+      index={index}
+      done={v.phone}
+      title={v.phone ? t("verify.phoneVerified") : t("register.conferma-il-telefono")}
+      sub={account && v.phone ? undefined : t("register.inserisci-il-codice-ricevuto")}
+      detail={account ? change("phone") : undefined}
+    >
       <OtpForm withPhone onRequest={(phone) => api.auth.phoneOtpRequest({ phone })} onVerify={(code, phone) => api.auth.phoneOtpVerify({ phone, code })} onVerified={refresh} />
     </Step>
   );

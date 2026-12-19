@@ -15,11 +15,14 @@ import type { CookieOptions, NextFunction, Request, RequestHandler, Response } f
 import { env } from "../config/env";
 import { db, schema } from "../db/client";
 import type { SessionUser } from "./auth";
+import { httpError } from "./util";
 
 export const SESSION_COOKIE = "cc_session";
 export const ADMIN_COOKIE = "cc_admin";
 export const SESSION_TTL_MS = 30 * 24 * 3600_000;
 export const ADMIN_TTL_MS = 8 * 3600_000;
+/** Validita della conferma d'identita' (password o codice) per cambiare i recapiti. */
+export const REAUTH_TTL_MS = 10 * 60_000;
 const SESSION_TOUCH_MS = 5 * 60_000;
 const ADMIN_IDLE_MS = 60 * 60_000;
 
@@ -82,6 +85,29 @@ export async function destroyUserSessions(userId: string, exceptToken?: string):
   await db
     .delete(sessions)
     .where(exceptToken ? and(eq(sessions.userId, userId), sql`${sessions.id} <> ${sha256(exceptToken)}`) : eq(sessions.userId, userId));
+}
+
+/** Segna la sessione corrente come appena riconfermata. */
+export async function markReauth(req: Request): Promise<void> {
+  const token = req.cookies?.[SESSION_COOKIE];
+  if (typeof token !== "string" || !token || !req.user) throw httpError(401, "unauthenticated");
+  await db
+    .update(schema.sessions)
+    .set({ reauthAt: new Date() })
+    .where(and(eq(schema.sessions.id, sha256(token)), eq(schema.sessions.userId, req.user.id)));
+}
+
+/** 403 reauth_required se la sessione corrente non ha una conferma recente (vale solo per quella sessione). */
+export async function assertRecentReauth(req: Request): Promise<void> {
+  const token = req.cookies?.[SESSION_COOKIE];
+  if (typeof token === "string" && token && req.user) {
+    const [s] = await db
+      .select({ at: schema.sessions.reauthAt })
+      .from(schema.sessions)
+      .where(and(eq(schema.sessions.id, sha256(token)), eq(schema.sessions.userId, req.user.id)));
+    if (s?.at && Date.now() - s.at.getTime() <= REAUTH_TTL_MS) return;
+  }
+  throw httpError(403, "reauth_required");
 }
 
 /** Popola `req.user` dal cookie. Mai un errore: senza sessione valida la richiesta resta anonima. */

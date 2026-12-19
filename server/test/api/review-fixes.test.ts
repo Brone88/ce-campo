@@ -20,7 +20,7 @@ import { runTx } from "../../src/domain/tx";
 import { loadConversation, saveScope } from "../../src/agent/state";
 import { migrateOnce, checkFor, delegate, gestoreActor, optionState, search, bookingOfSearch, answer, slot, plus } from "../domain/helpers";
 import { legacyReportConflict } from "../domain/legacy-conflict";
-import { app, as, closeDb, db, lastEmailCode, World } from "./helpers";
+import { app, as, closeDb, confirmedSessionCookie, db, lastEmailCode, World } from "./helpers";
 
 const worlds: World[] = [];
 const world = () => {
@@ -183,7 +183,7 @@ describe("4. email change is applied only after OTP verification", () => {
     const p = await w.player();
     const [before] = await db.select().from(users).where(eq(users.id, p.id));
     const next = `nuova-${randomUUID().slice(0, 8)}@test.local`;
-    const req = await as(p.id).post("/api/auth/email/otp/request").send({ email: next });
+    const req = await request(app).post("/api/auth/email/otp/request").set("Cookie", await confirmedSessionCookie(p.id)).send({ email: next });
     expect(req.status).toBe(200);
     expect((await db.select().from(users).where(eq(users.id, p.id)))[0]!.email).toBe(before!.email);
     const code = lastEmailCode(next);
@@ -205,7 +205,7 @@ describe("4. email change is applied only after OTP verification", () => {
     const p = await w.player();
     const other = await w.player();
     const next = `race-${randomUUID().slice(0, 8)}@test.local`;
-    expect((await as(p.id).post("/api/auth/email/otp/request").send({ email: next })).status).toBe(200);
+    expect((await request(app).post("/api/auth/email/otp/request").set("Cookie", await confirmedSessionCookie(p.id)).send({ email: next })).status).toBe(200);
     const code = lastEmailCode(next);
     await db.update(users).set({ email: next }).where(eq(users.id, other.id));
     const r = await as(p.id).post("/api/auth/email/otp/verify").send({ code });

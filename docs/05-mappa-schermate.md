@@ -257,6 +257,11 @@ Con la manutenzione del ruolo accesa, al posto di ogni route protetta del ruolo 
 
 - La tua posizione — `web/src/pages/player/Position.tsx` (`/account/posizione`); testi in `web/src/copy/app.ts`
 
+### Dati e sicurezza (D68, Trello #151)
+
+- Giocatore `/account/verifiche` (`web/src/pages/player/Verify.tsx`), gestore `/gestore/account/sicurezza` (`web/src/pages/gestore/Security.tsx`); flusso condiviso in `web/src/components/ContactChange/`
+- **Backend:** POST /api/auth/reauth/password, /api/auth/reauth/otp/request, /api/auth/reauth/otp/verify, poi /api/auth/email/otp/* e /api/auth/phone/otp/* (gestore: /api/gestore/phone/otp/*)
+
 ### Elimina account
 
 Aggiunge anche la sezione «Gestione account» in fondo all'Account giocatore e gestore.
@@ -299,8 +304,8 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 ## UC 26 · Giocatore · Registrazione e verifiche
 
 - **Route PWA:** /registrati, /verifiche (wizard, senza menu, con «Salta»), /account/verifiche (con menu, senza «Salta»; F10)
-- **Regola:** 02 §2
-- **Backend:** /api/auth/register, /api/auth/email/otp/*, /api/auth/phone/otp/*, /identity/spid/*
+- **Regola:** 02 §2; D68 (cambio di telefono ed email, solo da /account/verifiche)
+- **Backend:** /api/auth/register, /api/auth/email/otp/*, /api/auth/phone/otp/*, /api/auth/reauth/*, /identity/spid/*
 
 - 01 / La tua prossima partita.
 - 02 / Verifica il tuo profilo

@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -22,6 +23,13 @@ export async function createTestSession(userId: string): Promise<string> {
   const token = randomBytes(32).toString("base64url");
   await db.insert(schema.sessions).values({ id: sha256(token), userId, expiresAt: new Date(Date.now() + SESSION_TTL_MS) });
   return token;
+}
+
+/** Cookie di una sessione con l'identita' appena confermata: serve per chiedere il cambio di email o telefono (D68). */
+export async function confirmedSessionCookie(userId: string): Promise<string> {
+  const token = await createTestSession(userId);
+  await db.update(schema.sessions).set({ reauthAt: new Date() }).where(eq(schema.sessions.id, sha256(token)));
+  return `${SESSION_COOKIE}=${token}`;
 }
 
 /** Valore dell'header `Cookie` per una sessione vera dell'utente. */

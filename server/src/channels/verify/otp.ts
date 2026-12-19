@@ -5,9 +5,11 @@
  * Ogni esito e' un oggetto { ok, reason? }; le route scelgono lo status HTTP.
  */
 import { randomInt } from "node:crypto";
-import { and, desc, eq, gt, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import { brand, features } from "../../config/env";
 import { db, schema } from "../../db/client";
+import { audit } from "../../domain/tx";
+import { revokeLink } from "../linking/links";
 import { ProviderError } from "../../metering/providers/errors";
 import { sendEmail } from "../../metering/providers/resend";
 import { checkVerification, sendVerification } from "../../metering/providers/telnyx-verify";
@@ -25,13 +27,16 @@ export const OTP_MAX_ATTEMPTS = 5;
 export type OtpRequestResult =
   | { ok: true; expiresAt: Date }
   | { ok: false; reason: "invalid_target" | "cooldown" | "phone_in_use" | "send_failed"; retryAfterSeconds?: number };
-export type OtpVerifyResult = { ok: true } | { ok: false; reason: "invalid_code" | "expired" | "locked" | "not_found" | "email_in_use" | "send_failed" };
+/** `changed`: c'era un recapito verificato diverso dal nuovo (scollega il canale legato); `previous`: vecchia email (solo per l'email); `unlinked`: il canale legato era attivo ed e' stato scollegato. */
+export type OtpVerifyResult = { ok: true; changed: boolean; previous: string | null; unlinked: boolean } | { ok: false; reason: "invalid_code" | "expired" | "locked" | "not_found" | "email_in_use" | "phone_in_use" | "send_failed" };
+type Kind = "email_otp" | "phone_otp" | "reauth_otp";
+type RowResult = { ok: true } | { ok: false; reason: Extract<OtpVerifyResult, { ok: false }>["reason"] };
 
 const generateCode = () => randomInt(0, 1_000_000).toString().padStart(6, "0");
 const hashCode = (userId: string, kind: string, target: string, code: string) =>
   hmacHex(env.SESSION_SECRET, `${kind}|${userId}|${target}|${code}`);
 
-async function cooldownLeft(userId: string, kind: "email_otp" | "phone_otp", target: string): Promise<number> {
+async function cooldownLeft(userId: string, kind: Kind, target: string): Promise<number> {
   const [last] = await db
     .select({ at: v.lastSentAt })
     .from(v)
@@ -43,7 +48,7 @@ async function cooldownLeft(userId: string, kind: "email_otp" | "phone_otp", tar
 }
 
 /** Un nuovo invio (o un cambio di indirizzo) invalida i codici precedenti dello stesso scopo. */
-async function invalidatePrevious(userId: string, kind: "email_otp" | "phone_otp") {
+async function invalidatePrevious(userId: string, kind: Kind) {
   await db
     .update(v)
     .set({ consumedAt: new Date(), meta: { invalidated: true } })
@@ -52,10 +57,10 @@ async function invalidatePrevious(userId: string, kind: "email_otp" | "phone_otp
 
 async function verifyRow(
   userId: string,
-  kind: "email_otp" | "phone_otp",
+  kind: Kind,
   target: string,
   check: (row: typeof v.$inferSelect) => Promise<boolean>,
-): Promise<OtpVerifyResult> {
+): Promise<RowResult> {
   const [row] = await db
     .select()
     .from(v)
@@ -88,32 +93,31 @@ async function verifyRow(
 
 const isEmail = (e: string) => e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
-export async function requestEmailOtp(userId: string, emailRaw: string): Promise<OtpRequestResult> {
-  const email = emailRaw.trim().toLowerCase();
+/** Invio del codice via email per `email_otp` (verifica del nuovo indirizzo) e `reauth_otp` (conferma d'identita'). */
+async function requestEmailCode(userId: string, kind: "email_otp" | "reauth_otp", email: string, subject: string, title: string, intro = "Il tuo codice di verifica è:", outro = "Il codice scade tra 10 minuti."): Promise<OtpRequestResult> {
   if (!isEmail(email)) return { ok: false, reason: "invalid_target" };
-  const left = await cooldownLeft(userId, "email_otp", email);
+  const left = await cooldownLeft(userId, kind, email);
   if (left > 0) return { ok: false, reason: "cooldown", retryAfterSeconds: Math.ceil(left / 1000) };
 
   return inShortOperation({ type: "verification", userId, actorRole: "player", channel: "email" }, async () => {
     const code = generateCode();
     const expiresAt = new Date(Date.now() + OTP_TTL_MS);
-    const subject = `${brand.serviceName} - Verifica email`;
     try {
       await sendEmail({
         to: email,
         subject,
-        html: `<h2>Verifica il tuo indirizzo email</h2><p>Il tuo codice di verifica è:</p><h1>${code}</h1><p>Il codice scade tra 10 minuti.</p>`,
+        html: `<h2>${title}</h2><p>${intro}</p><h1>${code}</h1><p>${outro}</p>`,
       });
     } catch (e) {
       console.error("[otp] email send failed:", (e as Error).message);
       return { ok: false as const, reason: "send_failed" as const };
     }
-    await invalidatePrevious(userId, "email_otp");
+    await invalidatePrevious(userId, kind);
     await db.insert(v).values({
       userId,
-      kind: "email_otp",
+      kind,
       target: email,
-      codeHash: hashCode(userId, "email_otp", email, code),
+      codeHash: hashCode(userId, kind, email, code),
       maxAttempts: OTP_MAX_ATTEMPTS,
       expiresAt,
       lastSentAt: new Date(),
@@ -123,24 +127,56 @@ export async function requestEmailOtp(userId: string, emailRaw: string): Promise
   }, (r) => r.ok);
 }
 
+export async function requestEmailOtp(userId: string, emailRaw: string): Promise<OtpRequestResult> {
+  return requestEmailCode(userId, "email_otp", emailRaw.trim().toLowerCase(), `${brand.serviceName} - Verifica email`, "Verifica il tuo indirizzo email");
+}
+
+/** Codice per confermare l'identita' di chi non ha la password: va all'email attuale dell'account. */
+export async function requestReauthOtp(userId: string, emailRaw: string): Promise<OtpRequestResult> {
+  return requestEmailCode(userId, "reauth_otp", emailRaw.trim().toLowerCase(), `${brand.serviceName} - Codice di conferma`, "Conferma che sei tu", "Hai chiesto di cambiare un recapito del tuo account. Il codice di conferma è:", "Il codice scade tra 10 minuti. Se non sei stato tu, ignora questa email: senza il codice non cambia nulla.");
+}
+
+const checkEmailCode = (userId: string, kind: "email_otp" | "reauth_otp", email: string, code: string) =>
+  verifyRow(userId, kind, email, async (row) => safeEqual(row.codeHash, hashCode(userId, kind, email, code)));
+
+/** Verifica il codice di conferma d'identita': non modifica alcun dato dell'utente. */
+export async function verifyReauthOtp(userId: string, emailRaw: string, code: string): Promise<OtpVerifyResult> {
+  const email = emailRaw.trim().toLowerCase();
+  if (!isEmail(email) || !/^\d{6}$/.test(code)) return { ok: false, reason: "invalid_code" };
+  const r = await checkEmailCode(userId, "reauth_otp", email, code);
+  return r.ok ? { ok: true, changed: false, previous: null, unlinked: false } : r;
+}
+
 export async function verifyEmailOtp(userId: string, emailRaw: string, code: string): Promise<OtpVerifyResult> {
   const email = emailRaw.trim().toLowerCase();
   if (!isEmail(email) || !/^\d{6}$/.test(code)) return { ok: false, reason: "invalid_code" };
-  const r = await verifyRow(userId, "email_otp", email, async (row) =>
-    safeEqual(row.codeHash, hashCode(userId, "email_otp", email, code)),
-  );
+  const r = await checkEmailCode(userId, "email_otp", email, code);
   if (!r.ok) return r;
   // The address switches only now, with the proof of ownership; a taken address is a 409, not a 500.
   try {
-    await db.transaction(async (tx) => {
+    return await db.transaction(async (tx) => {
+      const [u] = await tx.select().from(users).where(eq(users.id, userId)).for("update");
+      if (!u) return { ok: false as const, reason: "not_found" as const };
+      const differs = u.email !== email;
+      const changed = differs && u.emailVerifiedAt !== null;
+      let unlinked = false;
       await tx.update(users).set({ email, emailVerifiedAt: new Date() }).where(eq(users.id, userId));
+      if (differs) {
+        // l'indirizzo e' cambiato (verificato o no): il canale email non vale piu' e i link di recupero vecchi non si usano
+        unlinked = await revokeLink(userId, "email", tx);
+        await tx
+          .update(v)
+          .set({ consumedAt: new Date() })
+          .where(and(eq(v.userId, userId), eq(v.kind, "password_reset"), isNull(v.consumedAt)));
+        if (changed) await audit(tx, { type: "account.email_changed", entityType: "user", entityId: userId, actorUserId: userId, actorRole: u.role, payload: { unlinked: unlinked ? ["email"] : [] } });
+      }
+      return { ok: true as const, changed, previous: u.email, unlinked };
     });
   } catch (e) {
     const x = e as { code?: string; cause?: { code?: string } };
     if ((x.cause?.code ?? x.code) === "23505") return { ok: false, reason: "email_in_use" };
     throw e;
   }
-  return r;
 }
 
 /* ───────────────────────── Telefono ───────────────────────── */
@@ -185,7 +221,7 @@ export async function requestPhoneOtp(userId: string, phoneRaw: string): Promise
 export async function verifyPhoneOtp(userId: string, phoneRaw: string, code: string): Promise<OtpVerifyResult> {
   const phone = normalizePhone(phoneRaw);
   if (!phone || !/^\d{4,8}$/.test(code)) return { ok: false, reason: "invalid_code" };
-  let r: OtpVerifyResult;
+  let r: RowResult;
   try {
     r = await verifyRow(userId, "phone_otp", phone, async () =>
       checkVerification(phone, code).catch((e) => {
@@ -202,8 +238,27 @@ export async function verifyPhoneOtp(userId: string, phoneRaw: string, code: str
     console.error("[otp] phone verify failed:", (e as Error).message);
     return { ok: false, reason: "send_failed" };
   }
-  if (r.ok) await db.update(users).set({ phoneE164: phone, phoneVerifiedAt: new Date() }).where(eq(users.id, userId));
-  return r;
+  if (!r.ok) return r;
+  return db.transaction(async (tx) => {
+    // un numero alla volta: chi lo verifica per primo lo prende, l'altro trova il numero gia' occupato
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"phone:" + phone}))`);
+    const [u] = await tx.select().from(users).where(eq(users.id, userId)).for("update");
+    if (!u) return { ok: false as const, reason: "not_found" as const };
+    const [taken] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.phoneE164, phone), ne(users.id, userId), gt(users.phoneVerifiedAt, new Date(0))))
+      .limit(1);
+    if (taken) return { ok: false as const, reason: "phone_in_use" as const };
+    const changed = u.phoneVerifiedAt !== null && u.phoneE164 !== null && u.phoneE164 !== phone;
+    let unlinked = false;
+    await tx.update(users).set({ phoneE164: phone, phoneVerifiedAt: new Date() }).where(eq(users.id, userId));
+    if (changed) {
+      unlinked = await revokeLink(userId, "whatsapp", tx);
+      await audit(tx, { type: "account.phone_changed", entityType: "user", entityId: userId, actorUserId: userId, actorRole: u.role, payload: { unlinked: unlinked ? ["whatsapp"] : [] } });
+    }
+    return { ok: true as const, changed, previous: null, unlinked };
+  });
 }
 
 export const phoneOtpProviderEnabled = () => features.providers.telnyxVerify;

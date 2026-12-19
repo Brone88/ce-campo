@@ -135,6 +135,8 @@ export const sessions = pgTable(
     expiresAt: ts("expires_at").notNull(),
     lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
     userAgent: text("user_agent"),
+    /** Ultima conferma d'identita' (password o codice) di questa sessione: serve a cambiare i recapiti. */
+    reauthAt: ts("reauth_at"),
   },
   (t) => [index("sessions_user_idx").on(t.userId)],
 );
@@ -145,7 +147,7 @@ export const verifications = pgTable(
     id: id(),
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
     kind: text("kind", {
-      enum: ["email_otp", "phone_otp", "identity", "password_reset"] as const,
+      enum: ["email_otp", "phone_otp", "identity", "password_reset", "reauth_otp"] as const,
     }).notNull(),
     target: text("target"),
     codeHash: text("code_hash"),
