@@ -111,6 +111,14 @@ describe("OTP telefono: limiti agli SMS", () => {
     }
   });
 
+  it("un account manda al massimo 4 SMS in 24 ore allo stesso numero: il titolare puo' ancora verificarlo", async () => {
+    const phone = newPhone();
+    const attacker = await newUser();
+    await past(attacker.id, "phone_otp", phone, [8, 6, 4, 2].map((h) => h * HOUR));
+    expectWait(await requestPhoneOtp(attacker.id, phone), 16 * 3600);
+    expect((await requestPhoneOtp((await newUser()).id, phone)).ok).toBe(true);
+  });
+
   it("solo prefissi ammessi: gli altri sono invalid_target prima dell'invio; normalizePhone non cambia", async () => {
     const u = await newUser();
     for (const phone of ["+447700900123", "+881612345678", "00447700900123"]) expect(await requestPhoneOtp(u.id, phone)).toEqual({ ok: false, reason: "invalid_target" });

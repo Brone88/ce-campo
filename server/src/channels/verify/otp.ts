@@ -16,7 +16,7 @@ import { ProviderError } from "../../metering/providers/errors";
 import { sendEmail } from "../../metering/providers/resend";
 import { checkVerification, sendVerification } from "../../metering/providers/telnyx-verify";
 import { inShortOperation } from "../ops";
-import { SEND_CAPS, SEND_DAY_MS, sendLimits } from "./send-limits";
+import { PHONE_NUMBER_USER_DAILY_MAX, SEND_CAPS, SEND_DAY_MS, sendLimits } from "./send-limits";
 import { isOtpDestinationAllowed, normalizePhone } from "../phone";
 import { hmacHex, safeEqual } from "../secrets";
 import { env } from "../../config/env";
@@ -69,6 +69,10 @@ export async function reserveSend(userId: string, kind: SendKind, values: { targ
     for (const c of SEND_CAPS[kind]) {
       const nth = rows[c.max - 1];
       if (nth) wait = Math.max(wait, nth.at.getTime() + c.windowMs - now);
+    }
+    if (kind === "phone_otp") {
+      const own = rows.filter((r) => r.target === values.target)[PHONE_NUMBER_USER_DAILY_MAX - 1];
+      if (own) wait = Math.max(wait, own.at.getTime() + SEND_DAY_MS - now);
     }
     if (wait <= 0 && kind === "phone_otp") {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('otp:phone:global'))`);

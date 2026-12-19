@@ -15,4 +15,6 @@ export const SEND_CAPS = {
 export const PHONE_GLOBAL_DAILY_MAX = 300;
 /** SMS in 24 ore verso lo stesso numero, da qualunque account: nessuno puo' tempestare il telefono di un altro. */
 export const PHONE_NUMBER_DAILY_MAX = 10;
+/** Quota di un solo account verso lo stesso numero: da solo non esaurisce il tetto qui sopra ai danni del titolare. */
+export const PHONE_NUMBER_USER_DAILY_MAX = 4;
 export const sendLimits = { phoneGlobalDailyMax: PHONE_GLOBAL_DAILY_MAX, phoneNumberDailyMax: PHONE_NUMBER_DAILY_MAX };
