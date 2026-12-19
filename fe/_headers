@@ -5,3 +5,13 @@
   Cache-Control: no-cache, no-store, must-revalidate
 /config.js
   Cache-Control: no-cache, no-store, must-revalidate
+
+# Sicurezza: nessuno puo' incorniciare la pagina. La CSP completa per ora e' solo segnalata in console (https: per l'API di config.js)
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Strict-Transport-Security: max-age=31536000
+  Permissions-Policy: camera=(), geolocation=(), microphone=(), payment=(), usb=()
+  Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self' https:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'
