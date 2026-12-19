@@ -30,7 +30,7 @@ import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
 import { prefetchNotices } from "./notices";
 import { isAffirmative, isPlainReply, resolveOptionReply } from "./option-reply";
 import { NAME_MAX, PLACE_MAX, cleanLines, cleanText, quoteUntrusted, stripMarks } from "./untrusted";
-import { bookingCard, completeAccessWidgets, hasAccessWidget, markLegacyAccessWidgets, pruneSpentActions, renderForText, searchWidgets, validateWidgets } from "./widgets";
+import { bookingCard, completeAccessWidgets, hasAccessWidget, markLegacyAccessWidgets, pruneSpentActions, renderForText, widgetsForModel, noticesForModel, searchWidgets, validateWidgets } from "./widgets";
 
 export const MAX_ROUNDS = 6;
 
@@ -355,9 +355,10 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
   await saveScope(conv);
   bus.publish({ type: "chat.message", userId: user.id, conversationId: conv.id });
   // dopo salvataggio e messaggi, ancora dentro la coda del turno: un'attesa lunga qui non perde nulla
-  if (deterministic && executedLabel) await tellModel(t, executedLabel, rendered.text, assistantText);
+  const forModel = () => renderForText(cleanLines(assistantText), widgetsForModel(widgets, conv.scope.pending), conv.scope.pending, noticesForModel(notices)).text;
+  if (deterministic && executedLabel) await tellModel(t, executedLabel, forModel());
   // la domanda ripetuta senza il modello: il modello la vede al prossimo turno, come ogni altro esito deterministico
-  else if (reasked) await tellModel(t, userText, rendered.text, assistantText);
+  else if (reasked) await tellModel(t, userText, forModel());
   return { messages: out, plainText: silenced.has(t) ? "" : rendered.text, ...(t.channel === "telegram" && planLinks.has(t) ? { links: planLinks.get(t) } : {}), ...(t.channel === "telegram" && t.searchStarted ? { searchStarted: t.searchStarted } : {}), conversationId: conv.id };
 }
 
@@ -421,11 +422,11 @@ async function runTap(
 
 /**
  * Racconta al modello un turno eseguito senza di lui: etichetta dell'azione come messaggio utente, esito come messaggio
- * assistente. Best effort: un errore (anche `not_configured`) non cambia la risposta, le `notes` restano di ripiego.
+ * assistente, col testo altrui già segnato (`widgetsForModel`). Best effort: un errore (anche `not_configured`) non cambia la risposta, le `notes` restano di ripiego.
  */
-async function tellModel(t: TurnCtx, label: string, renderedText: string, assistantText: string): Promise<void> {
-  const user = label.trim();
-  const assistant = cleanLines(renderedText.trim() || assistantText.trim() || t.notes.join(" ").trim());
+async function tellModel(t: TurnCtx, label: string, modelText: string): Promise<void> {
+  const user = cleanLines(label).trim();
+  const assistant = modelText.trim() || t.notes.join(" ").trim();
   if (!user) return;
   const items: Array<{ role: "user" | "assistant"; text: string }> = [{ role: "user", text: user }];
   if (assistant) items.push({ role: "assistant", text: assistant });

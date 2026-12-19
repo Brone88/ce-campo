@@ -12,6 +12,7 @@ import { MOVE_DECLINE_CONFIRM_LABEL, NOTICE_LINE, copy } from "./copy";
 import { noticePeriod, relevantNotices, searchFieldsKey, type NoticeContext, type NoticeMap } from "./notices";
 import type { NumberedOption, PendingAction, RecapState } from "./state";
 import type { TurnCtx } from "./turn";
+import { cleanLines, quoteUntrusted } from "./untrusted";
 
 export function validateWidgets(w: unknown[]): ChatWidget[] {
   return ChatWidgetSchema.array().parse(w);
@@ -275,6 +276,51 @@ function noticeLines(notices: NoticeMap | undefined, structureId: string | undef
   if (list.length > cap) lines.push(NOTICE_LINE.more(list.length - cap));
   return lines;
 }
+
+/**
+ * Le stesse schede per la memoria del modello: i campi che possono portare testo di un altro utente (nomi, motivi, avvisi) fra ⟦ e ⟧,
+ * come nel resto del contesto; le frasi nostre solo ripulite. Ciò che la persona legge non passa di qui.
+ */
+export function widgetsForModel(widgets: ChatWidget[], pending: Record<string, PendingAction>): ChatWidget[] {
+  const q = <T extends string | undefined>(s: T): T => (s === undefined ? s : quoteUntrusted(s)) as T;
+  const row = <T extends { title: string; subtitle?: string }>(r: T): T => ({ ...r, title: q(r.title), subtitle: q(r.subtitle) });
+  const item = (it: StructureItem) => ({ ...row(it), status: q(it.status) });
+  return widgets.map((w): ChatWidget => {
+    switch (w.type) {
+      case "result_card":
+        return {
+          ...row(w),
+          // il nome della scheda si ricava prima di segnare i pezzi; il codice (#…) resta leggibile a chi compone il testo
+          hint: q(cardHintOf(w, pending)),
+          details: w.details?.map((d) => (/^#[A-Za-z0-9][\w-]*$/.test(d) ? d : q(d))),
+          note: q(w.note),
+          ...(w.impact ? { impact: { ...w.impact, rows: w.impact.rows?.map(q) } } : {}),
+        };
+      case "recap":
+      case "rows":
+        return { ...w, rows: w.rows.map(row) };
+      case "structure_picker":
+        return { ...w, items: w.items.map(item) };
+      case "search_confirm":
+        return { ...w, rows: w.rows.map(row), items: w.items?.map(item) };
+      case "fields":
+        return { ...w, items: w.items.map((i) => ({ ...i, value: q(i.value) })) };
+      case "timeline":
+        return { ...w, items: w.items.map(row) };
+      case "info":
+        return { ...w, text: cleanLines(w.text) };
+      default:
+        return w;
+    }
+  });
+}
+
+/** Gli avvisi delle strutture con testo e campo segnati, per la memoria del modello. */
+export const noticesForModel = (n: NoticeContext | undefined): NoticeContext | undefined =>
+  n && {
+    ...n,
+    byStructure: new Map([...n.byStructure].map(([id, list]) => [id, list.map((x) => ({ ...x, text: quoteUntrusted(x.text), fieldName: x.fieldName ? quoteUntrusted(x.fieldName) : x.fieldName }))])),
+  };
 
 /** Chiusure dei messaggi di testo: la domanda e come si risponde, a parole (D37). Nessun numero. */
 const CLOSING = {

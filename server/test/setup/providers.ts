@@ -131,6 +131,7 @@ searchLimits.horizonDays = 20_000;
 // il database di test tiene gli invii di tutti i file e delle esecuzioni precedenti: il tetto globale lo prova solo auth-hardening
 sendLimits.phoneGlobalDailyMax = 1_000_000;
 sendLimits.phoneNumberDailyMax = 1_000_000;
+sendLimits.emailGlobalDailyMax = 1_000_000;
 
 // Un segreto TOTP per file: i file girano in parallelo sullo stesso database e ogni codice admin vale una volta sola.
 // `env` si legge all'import del codice sotto test, dopo questo file.

@@ -160,6 +160,37 @@ describe("codici email e recupero password: limiti", () => {
     expect((await verifyEmailOtp(c.id, c.email, lastEmailCode(c.email)!)).ok).toBe(true);
   });
 
+  it("email a un indirizzo non verificato: 5 al giorno per account, 10 da account diversi; il titolare verificato non e' fermato", async () => {
+    const target = `${uniq()}@test.local`;
+    const a = await newUser();
+    await past(a.id, "email_otp", target, [10, 8, 6, 4, 2].map((h) => h * HOUR));
+    expectWait(await requestEmailOtp(a.id, target), 14 * 3600);
+    const b = await newUser();
+    expect((await requestEmailOtp(b.id, target)).ok).toBe(true);
+    await past((await newUser()).id, "email_otp", target, [9, 7, 5, 3].map((h) => h * HOUR));
+    expectWait(await requestEmailOtp((await newUser()).id, target), 14 * 3600);
+
+    const owner = await newUser({ emailVerifiedAt: new Date() });
+    await past(owner.id, "email_otp", owner.email, [10, 9, 8, 7, 6, 5].map((h) => h * HOUR));
+    expect((await requestEmailOtp(owner.id, owner.email)).ok).toBe(true);
+  });
+
+  it("tetto globale delle email verso indirizzi non verificati: blocca quelle, non l'email verificata del titolare", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const before = sendLimits.emailGlobalDailyMax;
+    try {
+      const u = await newUser();
+      await past((await newUser()).id, "email_otp", `${uniq()}@test.local`, [HOUR]);
+      sendLimits.emailGlobalDailyMax = 1;
+      expect(await requestEmailOtp(u.id, u.email)).toMatchObject({ ok: false, reason: "cooldown" });
+      expect(err.mock.calls.flat().join(" ")).toContain("tetto globale");
+      const owner = await newUser({ emailVerifiedAt: new Date() });
+      expect((await requestEmailOtp(owner.id, owner.email)).ok).toBe(true);
+    } finally {
+      sendLimits.emailGlobalDailyMax = before;
+    }
+  });
+
   it("password/forgot: una email ogni 60 s e 5 l'ora, sempre {ok:true}; il link gia' inviato resta valido", async () => {
     const u = await newUser();
     const forgot = () => request(app).post("/api/auth/password/forgot").send({ email: u.email });

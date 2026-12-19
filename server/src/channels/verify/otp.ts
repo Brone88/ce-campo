@@ -5,7 +5,7 @@
  * Ogni esito e' un oggetto { ok, reason? }; le route scelgono lo status HTTP.
  */
 import { randomInt } from "node:crypto";
-import { and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
+import { or, and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { ActorRole } from "@cecampo/shared";
 import { brand, features } from "../../config/env";
 import { db, schema } from "../../db/client";
@@ -16,7 +16,7 @@ import { ProviderError } from "../../metering/providers/errors";
 import { sendEmail } from "../../metering/providers/resend";
 import { checkVerification, sendVerification } from "../../metering/providers/telnyx-verify";
 import { inShortOperation } from "../ops";
-import { PHONE_NUMBER_USER_DAILY_MAX, SEND_CAPS, SEND_DAY_MS, sendLimits } from "./send-limits";
+import { EMAIL_ADDRESS_DAILY_MAX, EMAIL_ADDRESS_USER_DAILY_MAX, PHONE_NUMBER_USER_DAILY_MAX, SEND_CAPS, SEND_DAY_MS, sendLimits } from "./send-limits";
 import { isOtpDestinationAllowed, normalizePhone } from "../phone";
 import { hmacHex, safeEqual } from "../secrets";
 import { env } from "../../config/env";
@@ -55,7 +55,7 @@ type Reservation = { ok: true; id: string; expiresAt: Date } | { ok: false; reas
  */
 export async function reserveSend(userId: string, kind: SendKind, values: { target: string; ttlMs: number; codeHash?: string; method: string }): Promise<Reservation> {
   return db.transaction(async (tx) => {
-    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+    const [u] = await tx.select({ email: users.email, emailVerifiedAt: users.emailVerifiedAt }).from(users).where(eq(users.id, userId)).for("update");
     const now = Date.now();
     const rows = await tx
       .select({ at: v.createdAt, sentAt: v.lastSentAt, target: v.target })
@@ -84,6 +84,29 @@ export async function reserveSend(userId: string, kind: SendKind, values: { targ
       if (nth) {
         console.error(`[otp] tetto globale raggiunto: ${sendLimits.phoneGlobalDailyMax} SMS di verifica in 24 ore, invii sospesi`);
         wait = Math.max(wait, 1, nth.at.getTime() + SEND_DAY_MS - now);
+      }
+    }
+    // email verso un indirizzo che nessuno ha ancora dimostrato suo: tetti per indirizzo e per tutto il servizio
+    if (kind !== "phone_otp" && !(u?.emailVerifiedAt && u.email === values.target)) {
+      const own = rows.filter((r) => r.target === values.target)[EMAIL_ADDRESS_USER_DAILY_MAX - 1];
+      if (own) wait = Math.max(wait, own.at.getTime() + SEND_DAY_MS - now);
+      if (wait <= 0) {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext('otp:email:global'))`);
+        const unproven = and(
+          inArray(v.kind, ["email_otp", "reauth_otp", "password_reset"]),
+          gt(v.createdAt, new Date(now - SEND_DAY_MS)),
+          sql`${v.meta}->>'unsent' is distinct from 'true'`,
+          or(isNull(users.emailVerifiedAt), sql`${v.target} is distinct from ${users.email}`),
+        );
+        const nthSend = (where: typeof unproven, max: number) =>
+          tx.select({ at: v.createdAt }).from(v).innerJoin(users, eq(users.id, v.userId)).where(where).orderBy(desc(v.createdAt)).offset(max - 1).limit(1);
+        const [sameAddress] = await nthSend(and(unproven, eq(v.target, values.target)), EMAIL_ADDRESS_DAILY_MAX);
+        if (sameAddress) wait = Math.max(1, sameAddress.at.getTime() + SEND_DAY_MS - now);
+        const [nth] = await nthSend(unproven, sendLimits.emailGlobalDailyMax);
+        if (nth) {
+          console.error(`[otp] tetto globale raggiunto: ${sendLimits.emailGlobalDailyMax} email in 24 ore verso indirizzi non verificati, invii sospesi`);
+          wait = Math.max(wait, 1, nth.at.getTime() + SEND_DAY_MS - now);
+        }
       }
     }
     if (wait > 0) return { ok: false as const, reason: "cooldown" as const, retryAfterSeconds: Math.ceil(wait / 1000) };
