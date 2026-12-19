@@ -1,11 +1,12 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import { RegisterRequestSchema } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { PasswordInput } from "../../components/PasswordInput/PasswordInput";
 import { TermsConsent } from "../../components/TermsConsent/TermsConsent";
 import { useToast } from "../../components/Toast/Toast";
-import { api, ApiError } from "../../core/api";
+import { api, ApiError, invalidNameField } from "../../core/api";
 import { useSetSession } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
 import { useRevealError } from "../../lib/useRevealError";
@@ -24,7 +25,7 @@ export function Register() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [terms, setTerms] = useState(false);
-  const [error, setError] = useState<{ field: "email" | "password"; message: string } | null>(null);
+  const [error, setError] = useState<{ field: "firstName" | "lastName" | "email" | "password"; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   useRevealError(formRef, error);
@@ -37,13 +38,18 @@ export function Register() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!terms) return;
+    // caratteri non ammessi nel nome (Trello #155): l'errore sta sotto il suo campo, senza passare dal server
+    const badName = !RegisterRequestSchema.shape.firstName.safeParse(firstName).success ? "firstName" : !RegisterRequestSchema.shape.lastName.safeParse(lastName).success ? "lastName" : null;
+    if (badName) return setError({ field: badName, message: t("register.invalidName") });
     setBusy(true);
     setError(null);
     try {
       setSession(await api.auth.register({ firstName, lastName, email, password, terms: true }));
       navigate("/verifiche", { replace: true });
     } catch (err) {
+      const name = invalidNameField(err);
       if (err instanceof ApiError && err.code === "email_in_use") setError({ field: "email", message: t("register.exists") });
+      else if (name === "firstName" || name === "lastName") setError({ field: name, message: t("register.invalidName") });
       else if (err instanceof ApiError && err.status < 500) setError({ field: "password", message: t("register.invalid") });
       else toast(t("err.network"));
     } finally {
@@ -56,10 +62,10 @@ export function Register() {
       <h1 className={styles.title}>{t("register.la-tua-prossima-partita")}</h1>
       <form ref={formRef} className={form.form} onSubmit={submit}>
         <div className={form.pair}>
-          <FieldBox label={t("register.nome")}>
+          <FieldBox label={t("register.nome")} error={error?.field === "firstName" ? error.message : undefined}>
             {(id) => <FieldInput id={id} autoComplete="given-name" required maxLength={60} value={firstName} onChange={(e) => edit(setFirstName)(e.target.value)} placeholder={t("register.luca")} />}
           </FieldBox>
-          <FieldBox label={t("register.cognome")}>
+          <FieldBox label={t("register.cognome")} error={error?.field === "lastName" ? error.message : undefined}>
             {(id) => <FieldInput id={id} autoComplete="family-name" required maxLength={60} value={lastName} onChange={(e) => edit(setLastName)(e.target.value)} placeholder={t("register.rossi")} />}
           </FieldBox>
         </div>

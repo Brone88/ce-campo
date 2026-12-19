@@ -16,12 +16,14 @@ import { domainConfig, SLOT_MS } from "../../domain/config";
 import { dayLabel, euro, hhmm, localEndInstant, localInstant, shortSlot, slotLabel } from "../format";
 import { activeExternalEvents, gestoreFields, gestoreStructures, latestConflictOf, moveTargetsOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
 import { matchByName } from "../../domain/names";
+import { checkAnswerAllowed, moveDeclineAllowed } from "../answer-gate";
 import { noticePeriod, relevantNotices } from "../notices";
 import { parseLocalIso, periodLabel, periodPhrase } from "../format";
 import { newId } from "../state";
 import { findReleaseItems } from "../release-items";
 import { checkMoveRequest } from "../move-check";
 import type { TurnCtx } from "../turn";
+import { NAME_MAX, cleanText, quoteUntrusted } from "../untrusted";
 import { bool, defineTool, obj, oneOf, str } from "./types";
 
 const FREE_HINT = (code: FreeIntervalCode, from: string, to: string) =>
@@ -71,7 +73,7 @@ const openShape = {
 const bookable = (t: TurnCtx) => (b: { status: string; endAt: Date }) => b.status === "BOOKED" && b.endAt.getTime() > t.now.getTime();
 
 const STATUS_LABEL: Record<GestoreBookingRow["status"], string> = { BOOKED: "prenotata", CONFLICT_REPORTED: "problema segnalato", CANCELLED: "annullata" };
-const bookingBrief = (b: GestoreBookingRow) => ({ code: b.code, field: b.fieldName, slot: slotLabel(b.startAt, b.endAt), player: b.playerName, status: b.status });
+const bookingBrief = (b: GestoreBookingRow) => ({ code: b.code, field: b.fieldName, slot: slotLabel(b.startAt, b.endAt), player: quoteUntrusted(b.playerName, NAME_MAX) || null, status: b.status });
 /** Risposta del modello quando la prenotazione non e' chiara: le candidate, mai un codice inventato. */
 const whichBooking = (t: TurnCtx, candidates: GestoreBookingRow[]) => {
   if (candidates.length) {
@@ -85,6 +87,20 @@ const noticeTarget = (t: TurnCtx, multi: boolean, structureName: string, fieldNa
 
 const isUuid = (v: string) => z.string().uuid().safeParse(v).success;
 
+/** Scheda di una verifica coi pulsanti «Sì, libero» / «No, occupato». `only`: un «sì» o un «no» scritto può riferirsi solo a questa. */
+const checkCard = (t: TurnCtx, c: Awaited<ReturnType<typeof pendingChecks>>[number], only: boolean) =>
+  t.widgets.push({
+    type: "result_card",
+    state: "pending",
+    title: c.fieldName,
+    subtitle: slotLabel(c.startAt, c.endAt),
+    refs: { checkId: c.id },
+    actions: [
+      t.act(t.c.label.yesFree, "primary", "check_answer", { checkId: c.id, answer: "yes" }, { yes: only }),
+      t.act(t.c.label.noBusy, "secondary", "check_answer", { checkId: c.id, answer: "no" }, { no: only }),
+    ],
+  });
+
 export const gestoreTools = [
   defineTool({
     name: "list_pending_checks",
@@ -94,19 +110,7 @@ export const gestoreTools = [
     schema: z.object({}).strict(),
     async run(t) {
       const rows = await pendingChecks(t.user.structureIds);
-      for (const c of rows.slice(0, 5)) {
-        t.widgets.push({
-          type: "result_card",
-          state: "pending",
-          title: c.fieldName,
-          subtitle: slotLabel(c.startAt, c.endAt),
-          refs: { checkId: c.id },
-          actions: [
-            t.act(t.c.label.yesFree, "primary", "check_answer", { checkId: c.id, answer: "yes" }, { yes: rows.length === 1 }),
-            t.act(t.c.label.noBusy, "secondary", "check_answer", { checkId: c.id, answer: "no" }, { no: rows.length === 1 }),
-          ],
-        });
-      }
+      for (const c of rows.slice(0, 5)) checkCard(t, c, rows.length === 1);
       return rows.map((c) => ({ check_id: c.id, field: c.fieldName, when: slotLabel(c.startAt, c.endAt) }));
     },
   }),
@@ -212,8 +216,14 @@ export const gestoreTools = [
         }
         freeSlot = { fieldIds, from: iv.from, to: iv.to };
       }
+      // il messaggio del gestore non riguarda questa verifica (per esempio l'ha chiesto il testo di un giocatore): scheda coi pulsanti, nessuna scrittura
+      if (!(await checkAnswerAllowed(t, c, checks))) {
+        checkCard(t, c, false);
+        return { status: "check_not_addressed", hint: "nulla è stato registrato: il gestore non ha parlato di questa verifica. La scheda coi pulsanti è già mostrata; rispondi solo a ciò che ha scritto" };
+      }
       const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? (freeSlot ? "other" : "external"), note: a.note?.trim() || undefined, ...(freeSlot ? { freeSlot } : {}), ...(a.answer === "no" ? { requirePreview: true } : {}) });
-      return r;
+      // l'avviso della prenotazione appena nata porta il nome del giocatore
+      return { ...r, text: cleanText(r.text, 1000) };
     },
   }),
 
@@ -705,7 +715,7 @@ export const gestoreTools = [
       const b = r.booking;
       const req = pending.get(b.id);
       if (!req) return { status: "no_pending_request", booking: b.code };
-      if (a.answer === "accept" && requireAuth(t, `moveans:${req.id}:accept`)) {
+      if (a.answer === "accept" ? requireAuth(t, `moveans:${req.id}:accept`) : !moveDeclineAllowed(t, b, req.id, pending.size)) {
         const move = (await pendingMoveRequestsOf([b.id])).get(b.id);
         const to = move ? slotLabel(new Date(move.toStartAt), new Date(move.toEndAt)) : "";
         t.widgets.push({ type: "info", text: `Il giocatore chiede di spostare la prenotazione #${b.code} (${b.fieldName} · ${shortSlot(b.startAt)})${to ? ` a ${to}` : ""}.` });

@@ -1,5 +1,6 @@
 /** /admin/api/auth/* — email + password (timing-safe) + TOTP, sessione admin separata (docs/06 §3). */
 import { createHmac } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { Router } from "express";
 import { AdminLoginSchema, AdminMfaSchema } from "@cecampo/shared";
 import { env } from "../../config/env";
@@ -8,7 +9,7 @@ import { safeEqual, sha256Hex } from "../../channels/secrets";
 import type { AppOptions } from "../../http/options";
 import { limiter } from "../../http/ratelimit";
 import { createAdminSession, destroyAdminSession } from "../../http/session";
-import { verifyTotp } from "../../http/totp";
+import { matchTotpStep } from "../../http/totp";
 import { clientIp, HttpError, parse } from "../../http/util";
 
 export const adminError = (status: number, code: string, message = code, fields?: unknown) =>
@@ -17,10 +18,54 @@ export const adminError = (status: number, code: string, message = code, fields?
 const MFA_TTL_MS = 5 * 60_000;
 const MAX_FAILS = 5;
 const LOCK_MS = 15 * 60_000;
-const attempts = new Map<string, { fails: number; lockedUntil: number }>();
+const MAX_TRACKED_IPS = 10_000;
+/** Tentativi per IP; `at` = ultimo errore. Si svuota da sola (`trackAttempt`) e non supera MAX_TRACKED_IPS. */
+const attempts = new Map<string, { fails: number; lockedUntil: number; at: number }>();
 
-/** Solo per i test: azzera i blocchi temporanei. */
-export const resetAdminLockouts = () => attempts.clear();
+/** Stato del secondo fattore in `idempotency_keys`, una riga per segreto: ruotare il segreto riparte da zero. */
+const { idempotencyKeys } = schema;
+const MFA_MAX_FAILS = 10;
+const MFA_WINDOW_MS = 15 * 60_000;
+const mfaStateKey = () => `admin_mfa:${sha256Hex(env.ADMIN_TOTP_SECRET ?? "").slice(0, 32)}`;
+type MfaState = { lastStep?: number; fails?: number[] };
+
+/** Solo per i test: azzera i blocchi temporanei e l'ultimo codice accettato. */
+export async function resetAdminLockouts(): Promise<void> {
+  attempts.clear();
+  await db.delete(idempotencyKeys).where(eq(idempotencyKeys.key, mfaStateKey()));
+}
+
+/**
+ * Controllo del codice con la riga di stato bloccata: tentativi paralleli si mettono in fila. Dopo 10 errori in 15
+ * minuti, da qualunque IP, il secondo fattore e' rifiutato finche' il piu' vecchio non esce dalla finestra (ci arriva
+ * solo chi ha la password giusta, quindi nessun altro puo' provocare il blocco). Ogni passo TOTP vale una volta sola.
+ */
+async function checkMfaCode(code: string): Promise<"ok" | "invalid" | "locked"> {
+  const key = mfaStateKey();
+  return db.transaction(async (tx) => {
+    await tx.insert(idempotencyKeys).values({ key, scope: "admin_mfa", response: {} }).onConflictDoNothing();
+    const [row] = await tx.select({ state: idempotencyKeys.response }).from(idempotencyKeys).where(eq(idempotencyKeys.key, key)).for("update");
+    const state = (row?.state ?? {}) as MfaState;
+    const now = Date.now();
+    const fails = (state.fails ?? []).filter((at) => at > now - MFA_WINDOW_MS);
+    if (fails.length >= MFA_MAX_FAILS) return "locked" as const;
+    const step = matchTotpStep(env.ADMIN_TOTP_SECRET!, code, now);
+    const ok = step !== null && step > (state.lastStep ?? 0);
+    if (!ok) fails.push(now);
+    if (fails.length >= MFA_MAX_FAILS) console.error("[admin] secondo fattore bloccato: troppi codici errati con la password giusta");
+    await tx.update(idempotencyKeys).set({ response: { ...state, fails, ...(ok ? { lastStep: step } : {}) } }).where(eq(idempotencyKeys.key, key));
+    return ok ? ("ok" as const) : ("invalid" as const);
+  });
+}
+
+function trackAttempt(ip: string, a: { fails: number; lockedUntil: number; at: number }) {
+  attempts.delete(ip); // reinserito in coda: la mappa resta ordinata dal meno recente
+  attempts.set(ip, a);
+  for (const [k, x] of attempts) {
+    if (attempts.size <= MAX_TRACKED_IPS && x.at > Date.now() - LOCK_MS) break;
+    attempts.delete(k);
+  }
+}
 
 const configured = () => Boolean(env.ADMIN_EMAIL && env.ADMIN_PASSWORD && env.ADMIN_TOTP_SECRET);
 
@@ -56,13 +101,15 @@ export function adminAuthRouter(opts: AppOptions): Router {
     if (a && a.lockedUntil > Date.now()) throw adminError(429, "locked", "Troppi tentativi. Riprova più tardi.");
   }
   function fail(ip: string) {
-    const a = attempts.get(ip) ?? { fails: 0, lockedUntil: 0 };
+    const prev = attempts.get(ip);
+    const a = prev && prev.at > Date.now() - LOCK_MS ? prev : { fails: 0, lockedUntil: 0, at: 0 };
+    a.at = Date.now();
     a.fails += 1;
     if (a.fails >= MAX_FAILS) {
       a.lockedUntil = Date.now() + LOCK_MS;
       a.fails = 0;
     }
-    attempts.set(ip, a);
+    trackAttempt(ip, a);
   }
 
   r.post("/login", loginLimit, async (req, res) => {
@@ -88,7 +135,9 @@ export function adminAuthRouter(opts: AppOptions): Router {
     const b = parse(AdminMfaSchema, req.body);
     const email = readMfaToken(b.mfaToken);
     if (!email) throw adminError(401, "invalid_mfa_token", "Sessione di accesso scaduta.");
-    if (!verifyTotp(env.ADMIN_TOTP_SECRET!, b.code)) {
+    const outcome = await checkMfaCode(b.code);
+    if (outcome === "locked") throw adminError(429, "locked", "Troppi tentativi. Riprova più tardi.");
+    if (outcome === "invalid") {
       fail(ip);
       await auditLogin(email, false, ip, "mfa");
       throw adminError(401, "invalid_code", "Codice errato.");

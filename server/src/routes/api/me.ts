@@ -1,5 +1,5 @@
 /** /api/me/* — profilo, preferenze (UC29), canali (UC24), Web Push. */
-import { and, count, eq, inArray } from "drizzle-orm";
+import { and, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { Router } from "express";
 import { type FootballType, HomeSchema, PrefsSchema, TutorialHiddenSchema, PrimaryChannelSchema, StructureProfileInputSchema, PushSubscriptionSchema, PushUnsubscribeSchema, PushStatusRequestSchema } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
@@ -26,6 +26,7 @@ import { playerPlanView, whatsappExcluded } from "../../domain/plans";
 import { requireUser } from "../../http/auth";
 import { buildChannels, buildMe, setPrimaryChannel } from "../../http/me";
 import type { AppOptions } from "../../http/options";
+import { MAX_PUSH_SUBSCRIPTIONS } from "../../http/push";
 import { limiter } from "../../http/ratelimit";
 import { clearSessionCookie } from "../../http/session";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
@@ -275,10 +276,22 @@ export function meRouter(opts: AppOptions): Router {
       auth: body.keys.auth,
       userAgent: req.get("user-agent")?.slice(0, 300) ?? null,
     };
-    await db
-      .insert(pushSubscriptions)
-      .values(values)
-      .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { userId, p256dh: values.p256dh, auth: values.auth, userAgent: values.userAgent } });
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`push-subs:${userId}`}))`);
+      const [mine] = await tx
+        .insert(pushSubscriptions)
+        .values(values)
+        .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { userId, p256dh: values.p256dh, auth: values.auth, userAgent: values.userAgent } })
+        .returning({ id: pushSubscriptions.id });
+      // tetto per utente: resta sempre quella appena registrata, escono le altre in disuso da piu' tempo
+      const others = await tx
+        .select({ id: pushSubscriptions.id })
+        .from(pushSubscriptions)
+        .where(and(eq(pushSubscriptions.userId, userId), ne(pushSubscriptions.id, mine!.id)))
+        .orderBy(desc(sql`greatest(${pushSubscriptions.createdAt}, ${pushSubscriptions.lastOkAt})`));
+      const extra = others.slice(MAX_PUSH_SUBSCRIPTIONS - 1).map((x) => x.id);
+      if (extra.length > 0) await tx.delete(pushSubscriptions).where(inArray(pushSubscriptions.id, extra));
+    });
     res.status(201).json({ ok: true });
   };
   const unsubscribe = async (req: import("express").Request, res: import("express").Response) => {

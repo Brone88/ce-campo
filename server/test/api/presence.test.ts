@@ -209,7 +209,7 @@ describe("push for checks follows the portal's visibility", () => {
       const w = new World();
       const s = await w.structure();
       const f = await w.field(s.id);
-      await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://push.example/${s.gestoreId}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
+      await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://fcm.googleapis.com/fcm/send/${s.gestoreId}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
       const tab = randomUUID();
       const live = await openSse(srv.base, s.gestoreId, tab);
       await waitFor(() => (hasLiveConnection(s.gestoreId) ? true : undefined));
@@ -299,7 +299,7 @@ describe("push for move requests and bookings follows the portal's visibility (T
       await delegate(s, f.id, start);
       const p = await w.player({ order: [f.id], auto: true });
       const b = (await bookingOfSearch((await search(p.id, start)).id))!;
-      await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://push.example/${s.gestoreId}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
+      await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://fcm.googleapis.com/fcm/send/${s.gestoreId}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
       // the gestore's own booking sweep can push too: count from here
       await sleep(150);
       const tab = randomUUID();
@@ -351,7 +351,7 @@ describe("push for checks with two managers of one structure", () => {
       .values({ role: "gestore", name: "Secondo", email: `m-${randomUUID()}@test.local`, emailVerifiedAt: new Date(), phoneE164: `+39333${Math.floor(1000000 + Math.random() * 8999999)}`, phoneVerifiedAt: new Date() })
       .returning();
     await db.insert(schema.structureMembers).values({ structureId: s.id, userId: second!.id, role: "staff" });
-    const ep = (id: string) => `https://push.example/${id}`;
+    const ep = (id: string) => `https://fcm.googleapis.com/fcm/send/${id}`;
     for (const id of [s.gestoreId, second!.id]) await db.insert(schema.pushSubscriptions).values({ userId: id, endpoint: ep(id), p256dh: "p".repeat(20), auth: "a".repeat(16) });
     return { s, f, first: s.gestoreId, second: second!.id, ep };
   }

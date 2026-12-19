@@ -387,7 +387,7 @@ describe("pagination and query shape of listDetailRecords", () => {
 
 describe("effective cost in the admin report", () => {
   async function adminAgent() {
-    resetAdminLockouts();
+    await resetAdminLockouts();
     const agent = request.agent(app);
     const l = await agent.post("/admin/api/auth/login").send({ email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD });
     const m = await agent.post("/admin/api/auth/mfa").send({ mfaToken: l.body.mfaToken, code: totp(env.ADMIN_TOTP_SECRET!) });

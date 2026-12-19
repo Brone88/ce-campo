@@ -4,8 +4,9 @@
 set -eu
 
 # Fail-fast: senza questi valori l'adapter partirebbe con default sbagliati (localhost, segreto vuoto).
-: "${SPID_INTERNAL_SECRET:?SPID_INTERNAL_SECRET mancante (server/.env)}"
-: "${PUBLIC_BASE_URL:?PUBLIC_BASE_URL mancante (server/.env)}"
+# Compose li legge per interpolazione: vanno passati con --env-file.
+: "${SPID_INTERNAL_SECRET:?SPID_INTERNAL_SECRET mancante (docker compose --env-file server/.env)}"
+: "${PUBLIC_BASE_URL:?PUBLIC_BASE_URL mancante (docker compose --env-file server/.env)}"
 export ORG_URL="${PUBLIC_BASE_URL%/}/spid"
 
 CERT="${METADATA_PUBLIC_CERT:-./certs/cert.pem}"
@@ -17,6 +18,12 @@ if [ ! -s "$CERT" ] || [ ! -s "$KEY" ]; then
   openssl req -nodes -new -x509 -sha256 -days 3650 -newkey rsa:2048 \
     -subj "/C=IT/ST=State/L=City/O=Acme Inc. /OU=IT Department/CN=spid-express.selfsigned.example" \
     -keyout "$KEY" -out "$CERT"
+fi
+
+# Da root a `node`: i volumi gia' esistenti hanno la chiave di root (0600), quindi prima si cambia il proprietario.
+if [ "$(id -u)" = 0 ]; then
+  chown node:node "$CERT" "$KEY"
+  exec su-exec node "$0" "$@"
 fi
 
 # Il metadata dell'IdP di test si legge una sola volta, all'avvio (un fallimento viene ignorato e /login risponde 505).

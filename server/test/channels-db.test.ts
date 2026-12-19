@@ -166,7 +166,7 @@ describe.skipIf(!url)("channels with a real database", () => {
     const p = await newUser("player");
     const searchId = randomUUID();
     const op = await M.metering.startOperation({ type: "search", userId: p.id, searchId });
-    await M.db.insert(M.schema.pushSubscriptions).values({ userId: p.id, endpoint: `https://push.test.invalid/${randomUUID()}`, p256dh: "k", auth: "a" });
+    await M.db.insert(M.schema.pushSubscriptions).values({ userId: p.id, endpoint: `https://fcm.googleapis.com/fcm/send/${randomUUID()}`, p256dh: "k", auth: "a" });
     const sent: string[] = [];
     M.push.setWebPushTransport(async (_sub, body) => void sent.push(body));
     M.push.setupWebPush();
@@ -1053,7 +1053,7 @@ describe.skipIf(!url)("channels with a real database", () => {
         M.push.setupWebPush();
         try {
           const row = await setup("player.option_available");
-          await M.db.insert(M.schema.pushSubscriptions).values({ userId: row.userId!, endpoint: `https://push.test.invalid/${randomUUID()}`, p256dh: "k", auth: "a" });
+          await M.db.insert(M.schema.pushSubscriptions).values({ userId: row.userId!, endpoint: `https://fcm.googleapis.com/fcm/send/${randomUUID()}`, p256dh: "k", auth: "a" });
           failNext.whatsapp = new ProviderError("Telnyx /messages/whatsapp 503: unavailable", "telnyx", true, "503");
           await M.dispatcher.processRow(row);
           expect(pushed).toHaveLength(1);
@@ -1073,7 +1073,7 @@ describe.skipIf(!url)("channels with a real database", () => {
         try {
           for (const extra of [{ details: "Campo allagato" }, {}, { reason: "other", details: null }]) {
             const row = await setup("player.conflict", { ...payloadOf["player.conflict"], ...extra });
-            await M.db.insert(M.schema.pushSubscriptions).values({ userId: row.userId!, endpoint: `https://push.test.invalid/${randomUUID()}`, p256dh: "k", auth: "a" });
+            await M.db.insert(M.schema.pushSubscriptions).values({ userId: row.userId!, endpoint: `https://fcm.googleapis.com/fcm/send/${randomUUID()}`, p256dh: "k", auth: "a" });
             await M.dispatcher.processRow(row);
           }
           expect(pushed.map((b) => (JSON.parse(b) as { body: string }).body)).toEqual(["#CC-1 · Motivo: Campo allagato", "#CC-1 · Motivo: Chiusura", `#CC-1 · ${payloadOf["player.conflict"]!.structureName} · ${payloadOf["player.conflict"]!.fieldName}`]);
@@ -1490,9 +1490,9 @@ describe.skipIf(!url)("channels with a real database", () => {
         expect(phone).toBeTruthy();
       });
 
-      it("onAnswered of an inbound call schedules nothing", async () => {
+      it("onAnswered of an inbound call schedules only the max duration (Trello #155)", async () => {
         await M.webhook.onAnswered({ call_control_id: `in-${randomUUID()}` });
-        expect(hangups).toHaveLength(0);
+        expect(hangups.map((h) => h.reason)).toEqual(["max_duration"]);
       });
 
       it("an outbound call without its voice variables is hung up at once, never started with the portal defaults", async () => {

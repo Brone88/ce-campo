@@ -22,9 +22,17 @@ const pickedCoords = { lat: italyLat, lng: italyLng };
 
 /* ───────────── Auth ───────────── */
 
+/**
+ * Nome di persona: lettere e segni di ogni scrittura, cifre, spazi, apostrofi, trattini e punti (e gli invisibili che persiano e
+ * lingue indiane usano dentro le parole). Niente a capo, caratteri di controllo, parentesi o virgolette: il nome arriva anche al
+ * modello dell'altra parte. Solo in ingresso: i nomi già salvati e quelli di Google non passano di qui.
+ */
+const PERSON_NAME = /^(?=.*\p{L})[\p{L}\p{M}\p{N} .'’‘ʼʻ`´·\-‐‑\u200c\u200d]+$/u;
+const personName = (max: number) => z.string().trim().min(1).max(max).regex(PERSON_NAME, "invalid_name");
+
 export const RegisterRequestSchema = z.object({
-  firstName: z.string().trim().min(1).max(60),
-  lastName: z.string().trim().min(1).max(60),
+  firstName: personName(60),
+  lastName: personName(60),
   email,
   password: z.string().min(8).max(200),
   /** Accetta termini e informativa privacy: obbligatorio. */
@@ -161,8 +169,25 @@ export type AcceptAlternative = z.infer<typeof AcceptAlternativeSchema>;
 export const PrimaryChannelSchema = z.object({ provider: z.enum(["telegram", "whatsapp", "email", "phone"]) });
 export type PrimaryChannel = z.infer<typeof PrimaryChannelSchema>;
 
+const PUSH_HOSTS = ["fcm.googleapis.com", "android.googleapis.com"];
+const PUSH_HOST_SUFFIXES = [".push.services.mozilla.com", ".notify.windows.com", ".push.apple.com"];
+/**
+ * L'endpoint e' di un servizio push noto (Chrome/Edge/Firefox/Safari): https, porta predefinita, niente credenziali. Il server ci manda
+ * una POST, quindi un indirizzo qualsiasi sarebbe una richiesta scelta dall'utente (Trello #155). Il confronto con `https://<host>/`
+ * esclude porta, credenziali e le forme che due parser di URL leggono in modo diverso.
+ */
+export function isPushEndpoint(endpoint: string): boolean {
+  let host: string;
+  try {
+    host = new URL(endpoint).hostname;
+  } catch {
+    return false;
+  }
+  return endpoint.startsWith(`https://${host}/`) && (PUSH_HOSTS.includes(host) || PUSH_HOST_SUFFIXES.some((s) => host.endsWith(s)));
+}
+
 export const PushSubscriptionSchema = z.object({
-  endpoint: z.string().url().max(2000),
+  endpoint: z.string().url().max(2000).refine(isPushEndpoint, "unsupported_push_service"),
   keys: z.object({ p256dh: z.string().min(10).max(500), auth: z.string().min(10).max(200) }),
 });
 export type PushSubscriptionInput = z.infer<typeof PushSubscriptionSchema>;
@@ -186,7 +211,7 @@ const addressFields = {
 
 export const GestoreRegisterSchema = z.object({
   /** Username facoltativo: il nome con cui l'agente si rivolge al gestore. */
-  name: z.string().trim().max(120).optional(),
+  name: z.union([z.string().trim().max(0), personName(120)]).optional(),
   email,
   password: z.string().min(8).max(200),
   terms: z.literal(true),

@@ -20,6 +20,11 @@ export interface DomainConfig {
   /** Tetto di turni col modello per account: ultima ora e ultime 24 ore. */
   agentTurnsPerHour: number;
   agentTurnsPerDay: number;
+  /** Tetto di sicurezza di token OpenAI per account nelle ultime 24 ore, per ogni piano e ruolo (0 = nessuna spesa). */
+  agentTokensPerDay: number;
+  /** Trascrizioni (dettatura) per account: ultima ora e ultime 24 ore. */
+  transcriptionsPerHour: number;
+  transcriptionsPerDay: number;
   /** Chiamate in uscita in corso contemporaneamente (concurrent_call_limit del profilo Telnyx); applicato a Telnyx al salvataggio. */
   phoneConcurrentCalls: number;
   /** Secondi di rinvio di una chiamata rifiutata da Telnyx per limite di chiamate simultanee (90042). */
@@ -49,6 +54,10 @@ export const domainConfig: DomainConfig = {
   noticeAlertDays: env.NOTICE_ALERT_DAYS,
   agentTurnsPerHour: env.AGENT_TURNS_PER_HOUR,
   agentTurnsPerDay: env.AGENT_TURNS_PER_DAY,
+  // un turno ne usa circa 20.000 (giocatore) o 35.000 (gestore), quasi tutti istruzioni e cronologia rimandate a ogni giro
+  agentTokensPerDay: 3_000_000,
+  transcriptionsPerHour: 20,
+  transcriptionsPerDay: 60,
   phoneConcurrentCalls: env.PHONE_CONCURRENT_CALLS,
   phoneBusyDeferSec: env.PHONE_BUSY_DEFER_SEC,
   gestorePushAckSeconds: env.GESTORE_PUSH_ACK_SECONDS,

@@ -145,6 +145,8 @@ export function StructureCalendar() {
       else if (code === "no_eligible_fields") toast(t("player.calendar.error.noFields"));
       else if (code === "start_not_aligned") toast(t("form.startNotAligned"));
       else if (code === "outside_hours") toast(t("form.outsideHours"));
+      else if (code === "too_many_searches") toast(t("search.err.tooMany"));
+      else if (code === "start_too_far") toast(t("search.err.tooFar"));
       else if (code === "not_available") {
         toast(t("player.calendar.error.notAvailable"));
         setChosen(null);

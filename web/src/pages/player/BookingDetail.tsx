@@ -119,7 +119,7 @@ export function BookingDetail() {
     },
     onError: (e) => {
       const code = errorCode(e);
-      toast(code === "active_search_exists" ? t("history.retryActiveSearch") : code === "in_progress" ? t("history.retryInProgress") : code === "no_eligible_fields" ? t("history.retryNoFields") : t("err.generic"));
+      toast(code === "active_search_exists" ? t("history.retryActiveSearch") : code === "in_progress" ? t("history.retryInProgress") : code === "no_eligible_fields" ? t("history.retryNoFields") : code === "too_many_searches" ? t("search.err.tooMany") : t("err.generic"));
       void qc.invalidateQueries({ queryKey: ["bookings"] });
     },
   });

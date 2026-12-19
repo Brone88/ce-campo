@@ -561,9 +561,9 @@ describe("contesto del prompt dal DB (S4): formattatori puri, snapshot", () => {
     );
     expect([...rows, last].join("\n")).toMatchInlineSnapshot(`
       "Prenotazioni attive o appena iniziate (negli strumenti riferisciti ad esse col codice):
-      - #CC-1042 · Sporting · Campo 2 · Martedì 2 giugno · 20:00–21:30 · prenotata · 2 avvisi della struttura
-      - #CC-1043 · Antistadio · Campo 1 · Mercoledì 3 giugno · 20:00–21:30 · annullata dalla struttura · offerta «cerca un altro campo alla stessa ora» ancora disponibile (retry_search dopo il sì)
-      Ultimo avviso in questa chat: avviso della struttura sulla prenotazione: #CC-1042 (Sporting · Campo 2 · Martedì 2 giugno · 20:00–21:30), ora prenotata (20 minuti fa). Un «sì», «no», «annullala» o «avvisa che…» senza altro contesto si riferisce a questo."
+      - #CC-1042 · ⟦Sporting⟧ · ⟦Campo 2⟧ · Martedì 2 giugno · 20:00–21:30 · prenotata · 2 avvisi della struttura
+      - #CC-1043 · ⟦Antistadio⟧ · ⟦Campo 1⟧ · Mercoledì 3 giugno · 20:00–21:30 · annullata dalla struttura · offerta «cerca un altro campo alla stessa ora» ancora disponibile (retry_search dopo il sì)
+      Ultimo avviso in questa chat: avviso della struttura sulla prenotazione: #CC-1042 (⟦Sporting⟧ · ⟦Campo 2⟧ · Martedì 2 giugno · 20:00–21:30), ora prenotata (20 minuti fa). Un «sì», «no», «annullala» o «avvisa che…» senza altro contesto si riferisce a questo."
     `);
     expect(formatPlayerBookings([])).toEqual(["Nessuna prenotazione attiva o appena iniziata."]);
   });
@@ -590,9 +590,9 @@ describe("contesto del prompt dal DB (S4): formattatori puri, snapshot", () => {
       - check_id=00000000-0000-4000-8000-000000000007 · Sporting · campo da calcio a 5 · Giovedì 4 giugno · 20:00–21:30 · attende sì o no
       (altre 2 non elencate: list_pending_checks)
       Prenotazioni dei prossimi 7 giorni (negli strumenti riferisciti ad esse col codice):
-      - #CC-1042 · Sporting · Campo 2 · Martedì 2 giugno · 20:00–21:30 · Luca Rossi · 1 avviso inviato
+      - #CC-1042 · Sporting · Campo 2 · Martedì 2 giugno · 20:00–21:30 · ⟦Luca Rossi⟧ · 1 avviso inviato
       - #CC-1043 · Sporting · Campo 1 · Mercoledì 3 giugno · 20:00–21:30 · problema segnalato
-      Ultimo avviso in questa chat: prenotazione effettuata, comunicata al gestore: #CC-1042 (Sporting · Campo 2 · Martedì 2 giugno · 20:00–21:30 · Luca Rossi), ora prenotata (2 ore fa). Un «sì», «no», «annullala» o «avvisa che…» senza altro contesto si riferisce a questo."
+      Ultimo avviso in questa chat: prenotazione effettuata, comunicata al gestore: #CC-1042 (Sporting · Campo 2 · Martedì 2 giugno · 20:00–21:30 · ⟦Luca Rossi⟧), ora prenotata (2 ore fa). Un «sì», «no», «annullala» o «avvisa che…» senza altro contesto si riferisce a questo."
     `);
     expect(formatGestoreChecks([])).toEqual(["Nessuna verifica in attesa."]);
     expect(formatGestoreBookings([])).toEqual(["Nessuna prenotazione nei prossimi 7 giorni."]);

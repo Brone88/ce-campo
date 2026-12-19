@@ -5,7 +5,11 @@
  *
  * Righe `verifications` (kind = identity):
  *   pending: target `pending:<sha256 cookie>`, userId = utente della sessione che ha avviato il flusso
- *   result : target `result:<sha256 resultToken>`, codeHash = identityHash, meta = { name, familyName }
+ *   result : target `result:<sha256 resultToken>`, codeHash = identityHash, meta = { name, familyName, relayState }
+ *
+ * L'esito vale solo per il tentativo che l'ha chiesto: il proxy aggiunge a /spid/login un RelayState ricavato dal cookie,
+ * l'IdP lo restituisce, l'adapter lo riporta con l'esito e `completeIdentity` lo confronta col cookie. Senza, il link
+ * finale di un altro (con la sua identita') verrebbe collegato all'account di chi lo apre.
  */
 import { createHmac, randomBytes } from "node:crypto";
 import type { Request, Response } from "express";
@@ -13,7 +17,7 @@ import { and, eq, gt, isNull } from "drizzle-orm";
 import { env } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { inShortOperation } from "../../channels/ops";
-import { sha256Hex } from "../../channels/secrets";
+import { safeEqual, sha256Hex } from "../../channels/secrets";
 
 const { verifications: v, users } = schema;
 export const IDENTITY_TTL_MS = 10 * 60_000;
@@ -33,7 +37,10 @@ export function identityHash(fiscalNumber: string): string {
   return createHmac("sha256", secret).update(fiscalNumber.trim().toUpperCase()).digest("hex");
 }
 
-const webUrl = (ok: boolean) => `${env.WEB_BASE_URL.replace(/\/$/, "")}/verifiche?identity=${ok ? "ok" : "error"}`;
+/** RelayState del tentativo: non rivela il cookie ne' il suo hash salvato nel db (64 caratteri, SAML ne ammette 80). */
+export const relayStateOf = (cookieToken: string): string => sha256Hex(`relay:${cookieToken}`);
+
+export const webUrl = (ok: boolean) => `${env.WEB_BASE_URL.replace(/\/$/, "")}/verifiche?identity=${ok ? "ok" : "error"}`;
 const secureCookie = () => env.PUBLIC_BASE_URL.startsWith("https://");
 
 export function requireUser(req: Request, res: Response): string | null {
@@ -64,7 +71,7 @@ export async function beginIdentity(req: Request, res: Response, method: Identit
 /** Salva l'esito del provider (l'adapter chiama l'endpoint interno). */
 export async function storeIdentityResult(
   method: IdentityMethod,
-  r: { resultToken: string; name?: string; familyName?: string; fiscalNumber: string },
+  r: { resultToken: string; relayState?: string; name?: string; familyName?: string; fiscalNumber: string },
 ): Promise<void> {
   await db.insert(v).values({
     userId: null,
@@ -72,7 +79,7 @@ export async function storeIdentityResult(
     method: method.toLowerCase(),
     target: `result:${sha256Hex(r.resultToken)}`,
     codeHash: identityHash(r.fiscalNumber),
-    meta: { name: r.name ?? null, familyName: r.familyName ?? null },
+    meta: { name: r.name ?? null, familyName: r.familyName ?? null, relayState: r.relayState ?? null },
     expiresAt: new Date(Date.now() + IDENTITY_TTL_MS),
   });
 }
@@ -102,8 +109,10 @@ export async function completeIdentity(req: Request, res: Response, method: Iden
             .update(v)
             .set({ consumedAt: now })
             .where(and(eq(v.kind, "identity"), eq(v.target, `result:${sha256Hex(resultToken)}`), isNull(v.consumedAt), gt(v.expiresAt, now)))
-            .returning({ hash: v.codeHash });
+            .returning({ hash: v.codeHash, meta: v.meta });
           if (!result?.hash) return false;
+          const relayState = (result.meta as { relayState?: unknown } | null)?.relayState;
+          if (typeof relayState !== "string" || !safeEqual(relayState, relayStateOf(cookieToken))) return false;
           // Un hash gia associato a un altro account viola users_identity_hash_uq: conflitto, nessuna riassegnazione.
           await tx.update(users).set({ identityHash: result.hash, identityVerifiedAt: now, identityMethod: method }).where(eq(users.id, sessionUser));
           return true;

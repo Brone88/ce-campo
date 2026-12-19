@@ -83,6 +83,12 @@ export async function setVoiceContext(callControlId: string, patch: VoiceContext
     .onConflictDoUpdate({ target: schema.idempotencyKeys.key, set: { response: sql`coalesce(${schema.idempotencyKeys.response}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb` } });
 }
 
+/** Dopo la fine della chiamata i tool si accettano ancora per questo tempo (richieste partite durante il riaggancio); poi il token non vale piu'. */
+export const TOOL_AFTER_END_MS = 60_000;
+export function isCallOver(ctx: VoiceContext | null, now = Date.now()): boolean {
+  return !!ctx?.endedAt && now - Date.parse(ctx.endedAt) > TOOL_AFTER_END_MS;
+}
+
 /** Token del tool `record-structure-response`: una risposta sola per chiamata. */
 export interface CallToken {
   callControlId: string;

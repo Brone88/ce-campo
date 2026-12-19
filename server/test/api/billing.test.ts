@@ -339,7 +339,7 @@ describe("cambio di prezzo", () => {
     const jobs: PriceChangeJob[] = [];
     installPriceChangeEnqueuer(async (j) => void jobs.push(j));
     resetConfig();
-    resetAdminLockouts();
+    await resetAdminLockouts();
     const agent = request.agent(app);
     const l = await agent.post("/admin/api/auth/login").send({ email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD });
     await agent.post("/admin/api/auth/mfa").send({ mfaToken: l.body.mfaToken, code: totp(env.ADMIN_TOTP_SECRET!) });
@@ -361,7 +361,7 @@ describe("eliminazione della struttura dall'admin", () => {
     const s = await w.structure();
     const subId = `sub_${randomUUID()}`;
     await db.insert(subscriptions).values({ subject: "structure", userId: s.gestoreId, structureId: s.id, stripeSubscriptionId: subId, status: "active" });
-    resetAdminLockouts();
+    await resetAdminLockouts();
     const agent = request.agent(app);
     const l = await agent.post("/admin/api/auth/login").send({ email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD });
     await agent.post("/admin/api/auth/mfa").send({ mfaToken: l.body.mfaToken, code: totp(env.ADMIN_TOTP_SECRET!) });

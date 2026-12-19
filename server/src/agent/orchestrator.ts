@@ -18,16 +18,18 @@ import { addConversationItems, createConversation, deleteConversation } from "..
 import { MOVE_DECLINE_CONFIRM_TTL_MS, authKeyOf, dropConsumed, executeCommand, moveDeclineGuard } from "./commands";
 import { CLOSURE_COPY, copy, planCopy } from "./copy";
 import { ACTIVE_SEARCH } from "../domain/slots";
-import { dailyCapReached, gestoreServiceExpired } from "../domain/plans";
+import { dailyCapReached, gestoreServiceExpired, tokenCeilingReached } from "../domain/plans";
 import { buildInstructions } from "./prompt";
 import { dayLabel, euro, hhmm } from "./format";
 import { bookingBriefById, loadAgentUser, moveRequestStillPending, pendingChecks, playerBooking } from "./queries";
 import { clearBlocked, closeConversationSession, currentSession, markBlocked, runInSession, touchSession } from "./sessions";
-import { MAX_NOTES, keepLast, addMessage, findConversation, hasNotice, retireConflictActions, dropMoveRequestActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type Conv, type NumberedOption, type StoredMessage } from "./state";
+import { MAX_NOTES, emptyScope, isFresh, keepLast, addMessage, findConversation, hasNotice, retireConflictActions, dropMoveRequestActions, listMessages, markNotice, newId, loadConversation, peekScope, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type Conv, type NumberedOption, type StoredMessage } from "./state";
 import { openaiTools, callTool } from "./tools";
+import { TranscriptionRefused, reserveTranscription } from "./transcription";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
 import { prefetchNotices } from "./notices";
 import { isAffirmative, isPlainReply, resolveOptionReply } from "./option-reply";
+import { NAME_MAX, PLACE_MAX, cleanLines, cleanText, quoteUntrusted, stripMarks } from "./untrusted";
 import { bookingCard, completeAccessWidgets, hasAccessWidget, markLegacyAccessWidgets, pruneSpentActions, renderForText, searchWidgets, validateWidgets } from "./widgets";
 
 export const MAX_ROUNDS = 6;
@@ -272,6 +274,7 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
       reasked = true;
     } else if (opt?.text) {
       // suggerimento testuale: equivale a scrivere quel testo
+      t.userText = opt.text;
       assistantText = await guardedModelTurn(t, opt.text);
     } else if (opt && conv.scope.pending[opt.actionId]) {
       deterministic = true;
@@ -303,6 +306,7 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
       removed = r.removed;
     } else {
       t.typed = true;
+      t.userText = userText;
       markConfirmation(t, userText);
       assistantText = await guardedModelTurn(t, userText);
     }
@@ -421,7 +425,7 @@ async function runTap(
  */
 async function tellModel(t: TurnCtx, label: string, renderedText: string, assistantText: string): Promise<void> {
   const user = label.trim();
-  const assistant = renderedText.trim() || assistantText.trim() || t.notes.join(" ").trim();
+  const assistant = cleanLines(renderedText.trim() || assistantText.trim() || t.notes.join(" ").trim());
   if (!user) return;
   const items: Array<{ role: "user" | "assistant"; text: string }> = [{ role: "user", text: user }];
   if (assistant) items.push({ role: "assistant", text: assistant });
@@ -499,7 +503,10 @@ async function withBookingFacts(payload: Record<string, unknown>, bookingId: str
 
 /** Testo per il modello: tutto cio che serve a rispondere a «perché è saltata?» (struttura, campo, orario, codice, motivo). Mai UUID. */
 function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, p: Record<string, unknown>, textChannel = false): string {
-  const place = [asStr(p.structureName), asStr(p.fieldName)].filter(Boolean).join(" · ");
+  // per il giocatore strutture, campi, messaggi e motivi sono testo del gestore; per il gestore lo sono nome e messaggio del giocatore
+  const name = (v: unknown) => (kind.startsWith("player.") ? quoteUntrusted(asStr(v), PLACE_MAX) : cleanText(asStr(v), PLACE_MAX));
+  const structures = Array.isArray(p.searchStructures) ? (p.searchStructures as string[]).map(name).join(", ") : "";
+  const place = [name(p.structureName), name(p.fieldName)].filter(Boolean).join(" · ");
   const start = asStr(p.startAt) ? new Date(asStr(p.startAt)!) : undefined;
   const end = asStr(p.endAt) ? new Date(asStr(p.endAt)!) : undefined;
   const slot = start && !Number.isNaN(start.getTime()) ? formatSlot(start, end && !Number.isNaN(end.getTime()) ? end : undefined) : "";
@@ -507,9 +514,9 @@ function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, 
   const code = rawCode && !rawCode.startsWith("#") ? `#${rawCode}` : rawCode;
   const what = [place, slot].filter(Boolean).join(", ");
   const pl = (p.player ?? {}) as Record<string, unknown>;
-  const playerName = asStr(pl.name) ?? asStr(p.playerName) ?? "";
+  const playerName = quoteUntrusted(asStr(pl.name) ?? asStr(p.playerName), NAME_MAX);
   const format = typeof p.footballType === "number" ? `calcio a ${p.footballType}` : "";
-  const checkWhat = [asStr(p.structureName), format, slot].filter(Boolean).join(", ");
+  const checkWhat = [name(p.structureName), format, slot].filter(Boolean).join(", ");
   switch (kind) {
     case "check.request":
       return `Avviso al gestore: richiesta di verifica${checkWhat ? ` (${checkWhat})` : ""}: «Hai un campo libero?». Attende un sì (c'è un campo libero) o un no (occupato).${textChannel ? " Un «sì» o un «no» scritto risponde a questa verifica." : ""}`;
@@ -541,17 +548,17 @@ function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, 
       return `Avviso al gestore: il giocatore${playerName ? ` ${playerName}` : ""} ha annullato la prenotazione ${code}${what ? ` (${what})` : ""}; l'orario è di nuovo disponibile.`.replace(/\s+/g, " ");
     case "gestore.move_request": {
       const toSlot = asStr(p.toStartAt) ? formatSlot(new Date(asStr(p.toStartAt)!), asStr(p.toEndAt) ? new Date(asStr(p.toEndAt)!) : undefined) : "";
-      const note = asStr(p.note) ? ` Messaggio del giocatore: «${asStr(p.note)}».` : "";
-      return `Avviso al gestore: il giocatore${asStr(p.counterpartName) ? ` ${asStr(p.counterpartName)}` : ""} chiede di spostare la prenotazione ${code}${what ? ` (${what})` : ""} a ${toSlot}.${note} La prenotazione resta com'è finché il gestore non risponde: può accettare (answer_move_request accept, serve il suo sì) o rifiutare.${textChannel ? " Un «sì» scritto accetta, un «no» rifiuta." : ""}`.replace(/\s+/g, " ");
+      const note = asStr(p.note) ? ` Messaggio del giocatore: ${quoteUntrusted(asStr(p.note))}.` : "";
+      return `Avviso al gestore: il giocatore${asStr(p.counterpartName) ? ` ${quoteUntrusted(asStr(p.counterpartName), NAME_MAX)}` : ""} chiede di spostare la prenotazione ${code}${what ? ` (${what})` : ""} a ${toSlot}.${note} La prenotazione resta com'è finché il gestore non risponde: può accettare (answer_move_request accept, serve il suo sì) o rifiutare.${textChannel ? " Un «sì» scritto accetta, un «no» rifiuta." : ""}`.replace(/\s+/g, " ");
     }
     case "player.move_request": {
       const toSlot = asStr(p.toStartAt) ? formatSlot(new Date(asStr(p.toStartAt)!), asStr(p.toEndAt) ? new Date(asStr(p.toEndAt)!) : undefined) : "";
       const toName = asStr(p.toFieldName);
       const moved = asStr(p.toFieldId) && asStr(p.fromFieldId) ? asStr(p.toFieldId) !== asStr(p.fromFieldId) : toName !== asStr(p.fieldName);
-      const newField = toName && moved ? (/^campo\b/i.test(toName) ? ` sul ${toName}` : ` sul campo ${toName}`) : "";
+      const newField = toName && moved ? (/^campo\b/i.test(toName) ? ` sul ${name(toName)}` : ` sul campo ${name(toName)}`) : "";
       const price = typeof p.toPriceCents === "number" && p.toPriceCents !== p.fromPriceCents ? ` Il prezzo diventa ${euro(p.toPriceCents)} (era ${euro(Number(p.fromPriceCents))}).` : "";
-      const note = asStr(p.note) ? ` Messaggio della struttura: «${asStr(p.note)}».` : "";
-      return `Avviso al giocatore: la struttura${asStr(p.structureName) ? ` ${asStr(p.structureName)}` : ""} chiede di spostare la prenotazione ${code}${what ? ` (${what})` : ""} a ${toSlot}${newField}.${price}${note}${
+      const note = asStr(p.note) ? ` Messaggio della struttura: ${quoteUntrusted(asStr(p.note))}.` : "";
+      return `Avviso al giocatore: la struttura${asStr(p.structureName) ? ` ${name(p.structureName)}` : ""} chiede di spostare la prenotazione ${code}${what ? ` (${what})` : ""} a ${toSlot}${newField}.${price}${note}${
         p.onDecline === "cancel"
           ? ` La prenotazione resta com'è finché il giocatore non risponde. Se rifiuta, la prenotazione viene annullata: un «no» va confermato (answer_move_request decline chiede «Confermi?»).${textChannel ? " Un «sì» scritto accetta." : ""}`
           : ` La prenotazione resta com'è finché il giocatore non risponde: può accettare (answer_move_request accept, serve il suo sì) o rifiutare.${textChannel ? " Un «sì» scritto accetta, un «no» rifiuta." : ""}`
@@ -576,15 +583,15 @@ function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, 
     case "player.option_available":
       return `Avviso al giocatore: è disponibile un campo${what ? ` (${what})` : ""}${asStr(p.alternativeTo) ? ", a un altro orario da quello chiesto, proposto dalla struttura" : ""}. Attende che il giocatore autorizzi la prenotazione.${textChannel ? " Un «sì» scritto autorizza questa proposta, un «no» la rifiuta." : ""}`;
     case "player.option_lost":
-      return `Avviso al giocatore: la proposta${what ? ` (${what})` : ""} non è più disponibile${p.reason === "closed" ? `: ${p.scope === "structure" ? "la struttura ha chiuso" : "il campo è chiuso"}${asStr(p.closedNote) ? ` (motivo: ${asStr(p.closedNote)})` : ""}` : ""}.`;
+      return `Avviso al giocatore: la proposta${what ? ` (${what})` : ""} non è più disponibile${p.reason === "closed" ? `: ${p.scope === "structure" ? "la struttura ha chiuso" : "il campo è chiuso"}${asStr(p.closedNote) ? ` (motivo: ${quoteUntrusted(asStr(p.closedNote))})` : ""}` : ""}.`;
     case "player.search_exhausted":
       return `Avviso al giocatore: la ricerca${slot ? ` per ${slot}` : ""} si è chiusa senza disponibilità. Si può proporre di riprovare con un altro orario.`;
     case "player.booking_note":
-      return `Avviso della struttura per ${code}${what ? ` (${what})` : ""}: «${asStr(p.text) ?? ""}». La prenotazione resta valida.`.replace(/\s+/g, " ");
+      return `Avviso della struttura per ${code}${what ? ` (${what})` : ""}: ${quoteUntrusted(asStr(p.text))}. La prenotazione resta valida.`.replace(/\s+/g, " ");
     case "player.conflict": {
-      const reason = conflictReasonOf(p);
+      const reason = quoteUntrusted(conflictReasonOf(p));
       if (p.stage === "cancelled") {
-        const names = Array.isArray(p.searchStructures) && p.searchStructures.length ? ` (${(p.searchStructures as string[]).join(", ")})` : "";
+        const names = structures ? ` (${structures})` : "";
         const offer = p.retryOffer === true
           ? textChannel
             ? ` Offerta forse non recapitata: «Vuoi che cerchi un altro campo alla stessa ora?» con le altre strutture della ricerca${names}. Se il giocatore scrive, riproponila; se risponde sì chiama retry_search, se risponde no non fare nulla.`
@@ -594,7 +601,7 @@ function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, 
       }
       const next =
         p.alternatives === 0
-          ? `Non ci sono alternative con gli stessi vincoli: la prenotazione è già annullata e si può proporre una nuova ricerca a un altro orario con le stesse strutture${Array.isArray(p.searchStructures) && p.searchStructures.length ? ` (${(p.searchStructures as string[]).join(", ")})` : ""}, alternatives «none».`
+          ? `Non ci sono alternative con gli stessi vincoli: la prenotazione è già annullata e si può proporre una nuova ricerca a un altro orario con le stesse strutture${structures ? ` (${structures})` : ""}, alternatives «none».`
           : "Il giocatore può chiedere un'alternativa con gli stessi vincoli.";
       return `Avviso al giocatore: la struttura ha segnalato un problema sulla prenotazione ${code}${what ? ` (${what})` : ""}${reason ? `: ${reason}` : ""}. ${next}`.replace(/\s+/g, " ");
     }
@@ -762,7 +769,7 @@ export async function armGestoreConflictConfirmation(userId: string, channel: Ag
     const t = makeTurn({ user, channel, conv });
     const yes = t.act("Annulla la prenotazione", "primary", "conflict_report", { bookingId: p.bookingId, reason: p.reason, ...(p.details ? { details: p.details } : {}), confirm: true }, { yes: true });
     conv.scope.last = { options: [{ n: 0, silent: true, actionId: yes.id, label: "Annulla la prenotazione", yes: true }] };
-    conv.scope.notes = [...conv.scope.notes, `(Il gestore ha chiesto di annullare la prenotazione #${p.code.replace(/^#/, "")} (motivo ${p.reason}${p.details ? `: ${p.details}` : ""}) ed è in attesa di conferma. Se risponde sì chiama cancel_booking con booking ${p.code} e reason ${p.reason}; altrimenti non annullare nulla.)`];
+    conv.scope.notes = [...conv.scope.notes, `(Il gestore ha chiesto di annullare la prenotazione #${p.code.replace(/^#/, "")} (motivo ${p.reason}${p.details ? `: ${cleanText(p.details)}` : ""}) ed è in attesa di conferma. Se risponde sì chiama cancel_booking con booking ${p.code} e reason ${p.reason}; altrimenti non annullare nulla.)`];
     await saveScope(conv);
   });
 }
@@ -1194,6 +1201,7 @@ interface BlockAudit {
  * Ritorna null se il turno e ammesso (e registrato); altrimenti la finestra superata e `notify`: l'avviso va dato solo
  * al primo messaggio bloccato di un «periodo di blocco» (finisce quando un turno col modello torna ammesso), poi
  * l’agente tace. L'avviso e tracciato dall'audit `agent.turn.rate_limited`, scritto proprio quando e dato.
+ * Nella finestra di 24 ore conta anche il tetto di sicurezza dei token (`agentTokensPerDay`, ogni piano e ruolo), con lo stesso esito.
  * I turni deterministici non passano di qui.
  * Un turno che poi fallisce dopo la prenotazione consuma comunque la quota (voluto: scoraggia i tentativi a raffica).
  */
@@ -1218,7 +1226,8 @@ export async function reserveModelTurn(
       .from(turns)
       .where(and(eq(turns.userId, userId), gte(turns.createdAt, since)));
     // il tetto orario vince nella segnalazione: e la finestra che si libera prima
-    const hit = (row?.hour ?? 0) >= domainConfig.agentTurnsPerHour ? "hour" : (row?.day ?? 0) >= domainConfig.agentTurnsPerDay ? "day" : null;
+    const hit =
+      (row?.hour ?? 0) >= domainConfig.agentTurnsPerHour ? "hour" : (row?.day ?? 0) >= domainConfig.agentTurnsPerDay || (await tokenCeilingReached(userId, now, tx)) ? "day" : null;
     if (!hit) {
       await tx.insert(turns).values({ userId, createdAt: now });
       // pulizia opportunistica delle righe che non servono piu a nessuna finestra
@@ -1264,14 +1273,13 @@ const notifiedBlock = new WeakSet<TurnCtx>();
 /** Turni bloccati oltre il primo del periodo: nessun messaggio dell'assistente. */
 const silenced = new WeakSet<TurnCtx>();
 
-/** Prenotazione in corso: una ricerca viva, oppure bozza, riepilogo o azione in attesa nella chat (il tetto non la interrompe). */
-async function bookingInProgress(t: TurnCtx): Promise<boolean> {
-  const s = t.conv.scope;
-  if (s.draft || s.recap || Object.keys(s.pending ?? {}).length > 0) return true;
+/** Prenotazione in corso: una ricerca viva, oppure bozza, riepilogo o azione in attesa nella chat da meno di 30 minuti (il tetto non la interrompe). */
+async function bookingInProgress(userId: string, s: AgentScope, now: Date): Promise<boolean> {
+  if ((s.draft && isFresh(s.draftAt, now)) || isFresh(s.recap?.shownAt, now) || Object.values(s.pending).some((p) => isFresh(p.createdAt, now))) return true;
   const [active] = await db
     .select({ id: schema.searches.id })
     .from(schema.searches)
-    .where(and(eq(schema.searches.userId, t.user.id), inArray(schema.searches.status, [...ACTIVE_SEARCH])))
+    .where(and(eq(schema.searches.userId, userId), inArray(schema.searches.status, [...ACTIVE_SEARCH])))
     .limit(1);
   return Boolean(active);
 }
@@ -1280,10 +1288,10 @@ async function bookingInProgress(t: TurnCtx): Promise<boolean> {
  * Piani (Trello #115): il testo fisso che sostituisce il modello, o null se il turno prosegue.
  * Giocatore sul piano Free oltre il tetto giornaliero senza prenotazione in corso; gestore con il servizio scaduto.
  */
-async function planGateText(t: TurnCtx): Promise<string | null> {
+async function planGateText(user: Pick<AgentUser, "id" | "role">, scope: AgentScope, now: Date): Promise<string | null> {
   try {
-    if (t.user.role === "gestore") return (await gestoreServiceExpired(t.user.id)) ? planCopy().gestoreExpiredChat : null;
-    if (t.user.role === "player" && (await dailyCapReached(t.user.id)) && !(await bookingInProgress(t))) return planCopy().dailyCap;
+    if (user.role === "gestore") return (await gestoreServiceExpired(user.id)) ? planCopy().gestoreExpiredChat : null;
+    if (user.role === "player" && (await dailyCapReached(user.id)) && !(await bookingInProgress(user.id, scope, now))) return planCopy().dailyCap;
   } catch (e) {
     console.error("[agent] plan gate failed:", (e as Error).message);
   }
@@ -1292,7 +1300,7 @@ async function planGateText(t: TurnCtx): Promise<string | null> {
 
 /** Turno col modello dietro al tetto per account: oltre il tetto non chiama il modello. */
 async function guardedModelTurn(t: TurnCtx, text: string): Promise<string> {
-  const planText = await planGateText(t);
+  const planText = await planGateText(t.user, t.conv.scope, t.now);
   if (planText !== null) {
     unproposed.add(t);
     if (t.user.role === "player") await markBlocked(currentSession()?.sessionId, "plan_daily_cap").catch((e) => console.error("[sessions] markBlocked failed:", (e as Error).message));
@@ -1348,7 +1356,7 @@ async function modelTurn(t: TurnCtx, text: string): Promise<string> {
         name: string;
         arguments: string;
       }>;
-      if (calls.length === 0) return (res.output_text ?? "").trim();
+      if (calls.length === 0) return stripMarks(res.output_text ?? "").trim();
       const outputs: unknown[] = [];
       for (const c of calls) {
         const result = await callTool(t, c.name, c.arguments);
@@ -1395,7 +1403,10 @@ export async function lastAssistantMessage(convId: string) {
   return row;
 }
 
-/** Trascrizione di un messaggio vocale (UC02): misurata nell'operazione del turno, audio mai conservato. */
+/**
+ * Trascrizione di un messaggio vocale (UC02): misurata nell'operazione del turno, audio mai conservato. Vale il blocco del piano come in
+ * chat e una quota propria (`transcription.ts`): oltre, `TranscriptionRefused` e il fornitore non è chiamato.
+ */
 export async function transcribeForUser(
   user: { id: string; role: "player" | "gestore" },
   file: File,
@@ -1403,6 +1414,9 @@ export async function transcribeForUser(
 ): Promise<string> {
   const au = await loadAgentUser(user.id, user.role);
   if (!au) throw Object.assign(new Error("user_not_found"), { status: 404 });
+  const scope = (await peekScope("pwa", au.id, au.id)) ?? emptyScope();
+  if ((await planGateText(au, scope, new Date())) !== null) throw new TranscriptionRefused("transcription_plan_limit");
+  if (!(await reserveTranscription(au))) throw new TranscriptionRefused("transcription_limit");
   const meter = new TurnMeter(au, "pwa");
   // la trascrizione di una nota vocale e' consumo della sessione PWA dell'utente
   let sessionId: string | undefined;

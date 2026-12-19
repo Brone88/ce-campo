@@ -267,7 +267,7 @@ export function playerRouter(): Router {
   r.post("/searches/preview", async (req, res) => {
     const b = parse(SearchRequestSchema, req.body);
     const p = await previewSearch(requireUserId(req), draftOf(b), b.overrides);
-    if ("error" in p) throw httpError(p.error === "user_not_found" ? 401 : p.error === "unknown_profile" || p.error === "unknown_structure" ? 404 : p.error === "calendar_hidden" ? 403 : p.error === "not_available" ? 409 : 422, p.error);
+    if ("error" in p) throw httpError(p.error === "user_not_found" ? 401 : p.error === "unknown_profile" || p.error === "unknown_structure" ? 404 : p.error === "calendar_hidden" ? 403 : p.error === "not_available" ? 409 : p.error === "too_many_searches" ? 429 : 422, p.error);
     res.json({
       profile: p.profile,
       startAt: p.startAt.toISOString(),
@@ -306,6 +306,8 @@ export function playerRouter(): Router {
         throw httpError(404, out.error);
       case "calendar_hidden":
         throw httpError(403, out.error);
+      case "too_many_searches":
+        throw httpError(429, out.error);
       case "not_available":
         throw httpError(409, out.error);
       default:
@@ -462,6 +464,7 @@ export function playerRouter(): Router {
       const e = out.error;
       if (e.error === "active_search_exists") throw httpError(409, "active_search_exists");
       if (e.error === "verification_required") throw httpError(422, "verification_required");
+      if (e.error === "too_many_searches") throw httpError(429, e.error);
       throw httpError(422, e.error);
     }
     throw httpError(out.status === "not_found" ? 404 : out.status === "forbidden" ? 403 : 409, out.status);

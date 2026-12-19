@@ -184,7 +184,7 @@ describe("Web Push for the gestore", () => {
       const f = await w.field(s.id);
       const p1 = await w.player({ order: [f.id] });
       const p2 = await w.player({ order: [f.id] });
-      const endpoint = `https://push.example/${s.gestoreId}`;
+      const endpoint = `https://fcm.googleapis.com/fcm/send/${s.gestoreId}`;
       await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint, p256dh: "p".repeat(20), auth: "a".repeat(16) });
 
       // nessuna connessione SSE: push
@@ -225,7 +225,7 @@ describe("Web Push for the gestore", () => {
       const s = await w.structure();
       const f = await w.field(s.id);
       const p = await w.player({ order: [f.id] });
-      await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://push.example/${s.gestoreId}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
+      await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://fcm.googleapis.com/fcm/send/${s.gestoreId}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
       const sr = await search(p.id, slot(60));
       await waitFor(() => (sent.some((m) => m.title === "Verifica disponibilità") ? true : undefined));
       // the yes books the first choice silently: the gestore's SSE sees the booking, no «Prenotazione effettuata» push
@@ -266,7 +266,7 @@ describe("Web Push for the gestore", () => {
       await delegate(s, f.id, start);
       const p = await w.player({ order: [f.id], auto: true });
       const b = (await bookingOfSearch((await search(p.id, start)).id))!;
-      await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://push.example/${s.gestoreId}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
+      await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://fcm.googleapis.com/fcm/send/${s.gestoreId}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
       // senza SSE aperto: push
       const r1 = await requestMove({ bookingId: b.id, startAt: slot(80, 22), actor: { userId: p.id, role: "player", channel: "pwa" } });
       expect(r1.status).toBe("requested");
@@ -308,7 +308,7 @@ describe("Web Push for the gestore", () => {
     const w = new World();
     const p = await w.player();
     const { as } = await import("./helpers");
-    const sub = { endpoint: `https://push.example/${p.id}`, keys: { p256dh: "p".repeat(30), auth: "a".repeat(16) } };
+    const sub = { endpoint: `https://fcm.googleapis.com/fcm/send/${p.id}`, keys: { p256dh: "p".repeat(30), auth: "a".repeat(16) } };
     expect((await as(p.id).post("/api/me/push-subscriptions").send(sub)).status).toBe(201);
     expect((await as(p.id).post("/api/me/push-subscriptions").send(sub)).status).toBe(201); // upsert
     expect(await db.select().from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, p.id))).toHaveLength(1);

@@ -23,6 +23,11 @@ export const MAX_CALL_MS: Record<string, number> = { availability_check: 330_000
 const MAX_CALL_BY_KIND: Record<string, number> = { "check.fallback_call": 330_000, "booking.notice": 330_000, "gestore.booking_cancelled": 330_000, "gestore.move_result": 330_000, "move.fallback_call": 330_000 };
 const DEFAULT_MAX_CALL_MS = 330_000;
 const PLAYER_MOVE_MAX_CALL_MS = 150_000;
+/**
+ * Durata massima di una chiamata in ingresso (Trello #155): l'agente chiude da solo a 360 s (`max_duration_seconds` in docs/elevenlabs-agent.md),
+ * piu' 30 s per risposta e trasferimento. Se quel valore sale, va alzato anche questo.
+ */
+export const INBOUND_MAX_CALL_MS = 390_000;
 
 /** Durata massima di una chiamata in uscita: dalla modalità, poi dal tipo di notifica, altrimenti il default. Lo spostamento verso il giocatore è più breve. */
 export function maxCallMs(callMode?: string, kind?: string, calleeRole?: string): number {
@@ -65,7 +70,8 @@ export async function extendHangupGrace(callControlId: string, ms: number = HANG
 
 /**
  * Worker: chiude la chiamata se non è già finita (`endedAt`), se per `outcome` non è stata rinnovata una scadenza
- * più tarda, e se la linea non è passata a un'altra chiamata. La POST è per `call_control_id`: su una chiamata
+ * più tarda, e se la linea non è passata a un'altra chiamata (la durata massima di una chiamata in ingresso vale comunque:
+ * chi chiama due volte dallo stesso numero non tiene aperta la prima). La POST è per `call_control_id`: su una chiamata
  * già chiusa è un no-op.
  */
 export async function runVoiceHangup(callControlId: string, peerPhone?: string, reason?: string, now: Date = new Date()): Promise<boolean> {
@@ -73,7 +79,8 @@ export async function runVoiceHangup(callControlId: string, peerPhone?: string, 
   if (ctx?.endedAt) return false;
   if (reason === "outcome" && ctx?.hangupNotBefore && Date.parse(ctx.hangupNotBefore) > now.getTime() + 1000) return false;
   const peer = peerPhone ?? ctx?.peerPhone;
-  if (peer && (await isLineHeldByOtherCall(peer, callControlId))) return false;
+  const inboundMax = reason === "max_duration" && ctx?.direction === "incoming";
+  if (!inboundMax && peer && (await isLineHeldByOtherCall(peer, callControlId))) return false;
   await hangupCall(callControlId);
   console.log("[voice] backup hangup", { callControlId, reason });
   // chiusa da noi alla durata massima: per la sessione l'agente ha smesso di rispondere (docs/07, #72)

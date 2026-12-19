@@ -23,7 +23,7 @@ import { bearerMatches } from "../../channels/secrets";
 import { formatSlot } from "../../channels/templates";
 import { CONFIRM_GRACE_MS, extendHangupGrace, HANGUP_GRACE_MS, scheduleHangup } from "../../channels/voice-hangup";
 import { flagOf, pendingOverwriteFor, spokenBooking, VOICE_MOVE_ANSWER, VOICE_OPEN, VOICE_OVERWRITE } from "../../channels/voice-overwrite";
-import { getCallToken, getVoiceContext, setVoiceContext, storeCallResult, type CallToken } from "../../channels/voice-context";
+import { getCallToken, getVoiceContext, isCallOver, setVoiceContext, storeCallResult, type CallToken } from "../../channels/voice-context";
 import { domainCommands, type Actor } from "../../domain/commands";
 import { answerMoveRequest, MOVE_NOTE_MAX } from "../../domain/change-requests";
 import { otherDetailsMissing } from "../../domain/conflict";
@@ -110,6 +110,10 @@ async function begin(req: Request, res: Response): Promise<{ call: ToolCall; inp
   const stored = await getCallToken(token);
   if (!stored) {
     res.status(404).json({ ok: false, error: "CALL_NOT_FOUND" });
+    return null;
+  }
+  if (isCallOver(await getVoiceContext(stored.callControlId))) {
+    res.status(409).json({ ok: false, error: "CALL_ENDED" });
     return null;
   }
   let input: unknown;

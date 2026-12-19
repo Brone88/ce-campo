@@ -13,6 +13,7 @@ import type { NotificationKind } from "../domain/ports";
 import { brand as defaultBrand, env } from "../config/env";
 import { euro } from "../agent/format";
 import { planCopy } from "../agent/copy";
+import { NAME_MAX, PLACE_MAX, cleanText } from "../agent/untrusted";
 
 type Brand = typeof defaultBrand;
 type Payload = Record<string, unknown>;
@@ -66,7 +67,8 @@ function playerOf(p: Payload) {
   const first = str(pl.firstName) ?? str(p.playerFirstName);
   const last = str(pl.lastName) ?? str(p.playerLastName);
   const full = str(pl.name) ?? str(p.playerName) ?? [first, last].filter(Boolean).join(" ");
-  return { name: full || "", phone: str(pl.phone) ?? str(pl.phoneE164) ?? str(p.playerPhone) ?? "" };
+  // `spoken`: il nome per l'assistente vocale (variabili e apertura); `name` è quello che si legge a schermo
+  return { name: full || "", spoken: cleanText(full, NAME_MAX), phone: str(pl.phone) ?? str(pl.phoneE164) ?? str(p.playerPhone) ?? "" };
 }
 
 /** «calcio a 5» dal payload di una verifica (footballType), se noto. */
@@ -422,7 +424,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       const spelled = spellCode(code);
       // apertura diretta con i dati della prenotazione; le parti vuote saltano senza lasciare punteggiatura
       const what = [fieldName, slot].filter(Boolean).join(", ");
-      const detail = pl.name && what ? `: ${pl.name} ha prenotato ${what}` : pl.name || what ? `: ${pl.name || what}` : "";
+      const detail = pl.spoken && what ? `: ${pl.spoken} ha prenotato ${what}` : pl.spoken || what ? `: ${pl.spoken || what}` : "";
       const opening = `${introLine(b)} Ti avviso di una nuova prenotazione${detail}.${spelled ? ` Codice ${spelled}.` : ""} È tutto a posto?`;
       const lines = [
         "Prenotazione effettuata",
@@ -446,7 +448,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           field_name: fieldName,
           structure_name: str(p.structureName) ?? "",
           slot,
-          player_name: pl.name,
+          player_name: pl.spoken,
           player_phone: pl.phone,
         },
         waTemplate: {
@@ -563,7 +565,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       const spelled = spellCode(code);
       // chiamata informativa (gestore con il telefono come canale principale): la apertura dice già tutto, senza tool
       const what = [fieldName, slot].filter(Boolean).join(", ");
-      const subject = [spelled && `La prenotazione ${spelled}`, pl.name && `di ${pl.name}`].filter(Boolean).join(" ");
+      const subject = [spelled && `La prenotazione ${spelled}`, pl.spoken && `di ${pl.spoken}`].filter(Boolean).join(" ");
       const opening = `${introLine(b)} ${[subject || "Una prenotazione", what].filter(Boolean).join(", ")}${what ? "," : ""} è stata annullata dal giocatore. L'orario è di nuovo disponibile in calendario. Buona giornata.`;
       return {
         title: "Prenotazione annullata",
@@ -584,7 +586,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           field_name: fieldName,
           structure_name: str(p.structureName) ?? "",
           slot,
-          player_name: pl.name,
+          player_name: pl.spoken,
         },
         // template `annullamento_prenotazione` (Utility, senza bottoni): codice, luogo, slot, giocatore
         waTemplate: { key: "cancelled", bodyParams: [code, place, slot, pl.name].map(param), quickReplies: [] },
@@ -668,7 +670,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       // chiamata informativa (gestore con il telefono come canale principale): l'apertura dice tutto, senza tool
       const spelled = spellCode(code);
       const fieldName = str(p.fieldName) ?? "";
-      const subject = [spelled && `prenotazione ${spelled}`, pl.name && `di ${pl.name}`].filter(Boolean).join(" ") || "prenotazione";
+      const subject = [spelled && `prenotazione ${spelled}`, pl.spoken && `di ${pl.spoken}`].filter(Boolean).join(" ") || "prenotazione";
       const verdict =
         outcome === "accepted"
           ? `Il giocatore ha accettato lo spostamento della ${subject}: ora è ${[fieldName, slot].filter(Boolean).join(", ")}.`
@@ -690,7 +692,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           field_name: fieldName,
           structure_name: str(p.structureName) ?? "",
           slot,
-          player_name: pl.name,
+          player_name: pl.spoken,
         },
         // template `esito_spostamento` (Utility, senza bottoni): codice, esito, campo, orario della prenotazione
         waTemplate: { key: "moveResult", bodyParams: [code, esito, place, slot].map(param), quickReplies: [] },
@@ -698,15 +700,16 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     }
     case "move.fallback_call": {
       // chiamata di ripiego: la richiesta di spostamento e' ancora senza risposta. Al gestore (chiede il giocatore) o al giocatore (chiede la struttura).
-      const who = str(p.counterpartName) ?? "";
-      const spelled = spellCode(codeOf(p));
-      const fieldName = str(p.fieldName) ?? "";
-      const newField = movedField(p);
-      const toSlot = formatSlot(date(p.toStartAt), date(p.toEndAt));
       const recipientRole = str(p.recipientRole) === "player" ? "player" : "gestore";
+      // chi chiede è scritto dall'altra parte: il nome del giocatore, o quello della struttura
+      const who = cleanText(str(p.counterpartName), recipientRole === "player" ? PLACE_MAX : NAME_MAX);
+      const spelled = spellCode(codeOf(p));
+      const fieldName = cleanText(str(p.fieldName), PLACE_MAX);
+      const newField = cleanText(movedField(p), PLACE_MAX);
+      const toSlot = formatSlot(date(p.toStartAt), date(p.toEndAt));
       let opening: string;
       if (recipientRole === "player") {
-        const callee = str(p.calleeName);
+        const callee = cleanText(str(p.calleeName), NAME_MAX);
         const price = priceChange(p, true);
         const sentence = [
           `${who || "La struttura"} chiede di spostare la tua partita${slot ? ` da ${slot}` : ""}${toSlot ? ` a ${toSlot}` : ""}${newField ? `, ${/^campo\b/i.test(newField) ? `sul ${newField}` : `sul campo ${newField}`}` : ""}.`,
@@ -731,14 +734,14 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           opening_line: opening,
           booking_code: spelled,
           field_name: fieldName,
-          structure_name: str(p.structureName) ?? "",
+          structure_name: cleanText(str(p.structureName), PLACE_MAX),
           slot,
           player_name: recipientRole === "player" ? "" : who,
           callee_role: recipientRole,
-          callee_name: str(p.calleeName) ?? "",
+          callee_name: cleanText(str(p.calleeName), NAME_MAX),
           counterpart_name: who,
           new_slot: toSlot,
-          new_field_name: newField ?? "",
+          new_field_name: newField,
         },
       };
     }

@@ -23,7 +23,22 @@ function trustProxyValue(v: string): boolean | number | string {
 export function createApp(db: Db, options: Partial<AppOptions> = {}): Express {
   const opts = resolveOptions(options);
   const app = express();
+  app.disable("x-powered-by");
   app.set("trust proxy", trustProxyValue(env.TRUST_PROXY));
+
+  // L'API risponde JSON, immagini e redirect, mai pagine: la CSP blocca tutto. Non tocca le foto caricate dalla PWA
+  // (vale la CSP della pagina che le mostra) ne' SPID (redirect e XML; le pagine sono dell'IdP, su un'altra origine).
+  const hsts = env.PUBLIC_BASE_URL.startsWith("https://");
+  app.use((_req, res, next) => {
+    res.set({
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "X-Frame-Options": "DENY",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      ...(hsts ? { "Strict-Transport-Security": "max-age=31536000" } : {}),
+    });
+    next();
+  });
 
   // Allow-list sempre attiva: origine di WEB_BASE_URL + CORS_ORIGINS (normalizzate in parseEnv).
   // Le richieste same-origin non portano Origin e non ne risentono. Il manifest ha un CORS proprio (senza credenziali).
@@ -70,7 +85,7 @@ export function createApp(db: Db, options: Partial<AppOptions> = {}): Express {
   });
 
   // Prima dei body parser: proxy SPID e webhook (raw body per la firma Telnyx).
-  mountIdentityPreJson(app);
+  mountIdentityPreJson(app, opts.rateLimit);
   mountWebhooks(app);
 
   app.use(express.json());

@@ -144,8 +144,14 @@ export function keepLast(prev: LastOptions | undefined, options: NumberedOption[
   return { options, ...(options.length ? { carried: true as const } : {}), ...(prev?.at ? { at: prev.at } : {}), ...(prev?.reasked ? { reasked: true as const } : {}) };
 }
 
+/** Quanto a lungo una bozza, un riepilogo o un'azione in attesa contano come prenotazione in corso (esenzione dal tetto del piano Free). */
+export const BOOKING_FRESH_MS = 30 * 60_000;
+export const isFresh = (iso: string | undefined, now: Date, ttl = BOOKING_FRESH_MS): boolean => !!iso && now.getTime() - Date.parse(iso) < ttl;
+
 export interface AgentScope {
   draft?: DraftState;
+  /** Quando è iniziata la bozza (ISO). Non si rinnova finché è fresca: una bozza ritoccata di continuo non resta esente dal tetto. */
+  draftAt?: string;
   recap?: RecapState;
   proposals: Record<string, ProposalState>;
   pending: Record<string, PendingAction>;

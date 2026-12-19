@@ -1,0 +1,2 @@
+# Script dell'immagine Alpine: con CRLF il container non parte.
+entrypoint.sh text eol=lf

@@ -18,7 +18,7 @@ import { draftToSearch, publicDraft } from "../draft";
 import { euro, slotLabel } from "../format";
 import { MOVE_PLAYER_NO_CANCEL_LABEL, MOVE_PLAYER_YES_LABEL, visibleReasonOf } from "../../channels/templates";
 import { latestConflictOf, pendingMoveRequestsForPlayer, playerBooking, playerBookings, playerContext, resolvePlayerBooking, type BookingRowView } from "../queries";
-import { hasLiveConflict, newId, type DraftState } from "../state";
+import { hasLiveConflict, isFresh, newId, type DraftState } from "../state";
 import { noticeBrief, relevantNotices } from "../notices";
 import { bookingCard, completeAccessWidgets, hasAccessWidget, searchWidgets } from "../widgets";
 import { bool, defineTool, num, obj, oneOf, str } from "./types";
@@ -225,6 +225,7 @@ export const playerTools = [
         }
       }
       t.conv.scope.draft = d;
+      if (!isFresh(t.conv.scope.draftAt, t.now)) t.conv.scope.draftAt = t.now.toISOString();
       t.conv.scope.recap = undefined; // the draft changed: a recap shown before is no longer the one to authorize
       const r = await draftToSearch(t, d);
       const { prefs } = await playerContext(t.user.id);

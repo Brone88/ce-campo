@@ -27,11 +27,13 @@ const BACKEND_URL = new URL(process.env.SPID_BACKEND_URL || "http://backend:3000
 
 const notifyBackend = (
   resultToken: string,
-  payload: any
+  payload: any,
+  relayState?: string
 ): Promise<void> =>
   new Promise((resolve, reject) => {
     const body = JSON.stringify({
       resultToken,
+      relayState,
       name: payload.name,
       familyName: payload.familyName,
       fiscalNumber: payload.fiscalNumber
@@ -103,14 +105,25 @@ export const SpidUser = t.intersection([
 
 export type SpidUser = t.TypeOf<typeof SpidUser>;
 
+const completeUrl =
+  process.env.SPID_COMPLETE_URL ||
+  `${process.env.PUBLIC_BASE_URL || "http://localhost:3000"}/identity/spid/complete`;
+
 const appConfig: IApplicationConfig = {
   assertionConsumerServicePath: process.env.ENDPOINT_ACS,
-  clientErrorRedirectionUrl: process.env.ENDPOINT_ERROR,
-  clientLoginRedirectionUrl: process.env.ENDPOINT_ERROR,
+  // errors end like a login without result: the backend sends the user back to the web app
+  clientErrorRedirectionUrl: completeUrl,
+  clientLoginRedirectionUrl: completeUrl,
   loginPath: process.env.ENDPOINT_LOGIN,
   metadataPath: process.env.ENDPOINT_METADATA,
   sloPath: process.env.ENDPOINT_LOGOUT
 };
+
+// IdP di test: fidati solo se la loro variabile e' impostata (vuota = assente)
+const testIdpUrls = [
+  process.env.SPID_VALIDATOR_URL,
+  process.env.SPID_TESTENV_URL
+].filter((url): url is string => !!url);
 
 /* tslint:disable:object-literal-sort-keys */
 const serviceProviderConfig: IServiceProviderConfig = {
@@ -150,14 +163,14 @@ const serviceProviderConfig: IServiceProviderConfig = {
     ),
     name: "Required attrs"
   },
-  spidCieUrl:
-    "https://preproduzione.idserver.servizicie.interno.gov.it/idp/shibboleth?Metadata",
+  // preproduzione: "https://preproduzione.idserver.servizicie.interno.gov.it/idp/shibboleth?Metadata"
+  spidCieUrl: process.env.SPID_CIE_URL,
   spidTestEnvUrl: process.env.SPID_TESTENV_URL,
   spidValidatorUrl: process.env.SPID_VALIDATOR_URL,
-  strictResponseValidation: {
-    [process.env.SPID_VALIDATOR_URL]: true,
-    [process.env.SPID_TESTENV_URL]: true
-  }
+  strictResponseValidation: testIdpUrls.reduce<Record<string, boolean>>(
+    (acc, url) => ({ ...acc, [url]: true }),
+    {}
+  )
 };
 /* tslint:enable:object-literal-sort-keys */
 
@@ -179,19 +192,19 @@ const samlConfig: SamlConfig = {
   validateInResponseTo: true
 };
 
-const acs: AssertionConsumerServiceT = async userPayload => {
+const acs: AssertionConsumerServiceT = async (userPayload, relayState) => {
   const resultToken = crypto
     .randomBytes(32)
     .toString("hex");
 
   await notifyBackend(
     resultToken,
-    userPayload
+    userPayload,
+    relayState
   );
-
-  const completeUrl =
-    process.env.SPID_COMPLETE_URL ||
-    `${process.env.PUBLIC_BASE_URL || "http://localhost:3000"}/identity/spid/complete`;
+  // solo l'esito: richiesta e risposta SAML contengono il codice fiscale
+  // tslint:disable-next-line: no-console
+  console.log("SPID: accesso riuscito, esito consegnato al backend");
 
   return ResponsePermanentRedirect({
     href: `${completeUrl}?result=${resultToken}`
@@ -217,20 +230,10 @@ app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 app.use(passport.initialize());
 
-const doneCb = (ip: string | null, request: string, response: string) => {
-  // tslint:disable-next-line: no-console
-  console.log(`*************** Callback done: ${ip}`);
-  // tslint:disable-next-line: no-console
-  console.log(`request: ${request}`);
-  // tslint:disable-next-line: no-console
-  console.log(`response: ${response}`);
-};
-
 withSpid({
   acs,
   app,
   appConfig,
-  doneCb,
   logout,
   redisClient,
   samlConfig,

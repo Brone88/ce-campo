@@ -11,7 +11,7 @@ WHAT=${1:-all}
 R=/share/CACHEDEV1_DATA/ce-campo-staging
 D=/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker
 NAS_ENV="export DOCKER_CONFIG=$R/.docker;"
-COMPOSE="$D compose -p ce-campo-staging -f docker-compose.yml -f docker-compose.staging.yml --env-file server/.env --profile spid --profile tunnel"
+COMPOSE="$D compose -p ce-campo-staging -f docker-compose.yml -f docker-compose.staging.yml --env-file server/.env --profile spid --profile spid-test --profile tunnel"
 CF_ACCOUNT=e1d4f3a7c761e4b828ece8b9f07fa613
 
 if [ "$WHAT" = be ] || [ "$WHAT" = all ]; then

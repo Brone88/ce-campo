@@ -1,5 +1,5 @@
 /** Search lifecycle: recap preview, immutable snapshot, cancellation (docs/01 §2, UC03/04/11). */
-import { and, asc, desc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { OperationChannel, OptionProgress, ViewOptionState } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { runInOperation, startOperation } from "../metering";
@@ -16,7 +16,8 @@ import { finishSearchOp } from "./metering";
 import { loadCheckProgress } from "./progress";
 import { ACTIVE_BOOKING, ACTIVE_SEARCH, cancelOrphanChecks } from "./slots";
 import { cleanEventNote, isGestoreNoteSource } from "./external";
-import { audit, pgCode, runTx, type Ctx } from "./tx";
+import { searchLimits } from "./search-limits";
+import { audit, pgCode, runTx, type Ctx, type Tx } from "./tx";
 
 const { users, playerPrefs, searches, searchOptions, bookings, fields, structures, externalEvents } = schema;
 
@@ -59,7 +60,7 @@ export interface SearchPlan {
   structureId: string | null;
 }
 
-export type PlanError = { error: "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" | "outside_hours" | "not_available" };
+export type PlanError = { error: "invalid_start" | "start_in_past" | "start_too_far" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" | "outside_hours" | "not_available" };
 
 /** Il catalogo ristretto a una struttura (ricerca singola); senza `structureId` resta intero. */
 function scopedCatalog(catalog: CatalogField[], structureId: string | null | undefined): CatalogField[] {
@@ -84,6 +85,7 @@ export async function buildPlan(
   const startAt = new Date(draft.startAt);
   if (Number.isNaN(startAt.getTime())) return { error: "invalid_start" };
   if (startAt.getTime() <= Date.now()) return { error: "start_in_past" };
+  if (startAt.getTime() > Date.now() + searchLimits.horizonDays * 86_400_000) return { error: "start_too_far" };
   // il giocatore prenota solo con inizio alle :00 o alle :30 (Trello #123)
   if (!isHalfHour(startAt)) return { error: "start_not_aligned" };
   const [u] = await db.select().from(users).where(eq(users.id, userId));
@@ -205,14 +207,26 @@ async function slotAvailability(structuresList: ListedStructure[], startAt: Date
   return out;
 }
 
+/** true se l'utente ha gia' creato il massimo di ricerche nell'ultima ora o nelle ultime 24 (Trello #155). */
+async function searchQuotaReached(userId: string, tx: Pick<Tx, "select"> = db): Promise<boolean> {
+  const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+  const [n] = await tx
+    .select({ day: sql<number>`count(*)::int`, hour: sql<number>`(count(*) filter (where ${searches.createdAt} > ${hourAgo}::timestamptz))::int` })
+    .from(searches)
+    .where(and(eq(searches.userId, userId), gt(searches.createdAt, new Date(Date.now() - 86_400_000))));
+  return n!.hour >= searchLimits.perHour || n!.day >= searchLimits.perDay;
+}
+
 /** UC03 recap data: inherited mode, filtered list with the effective first choice. Creates nothing. */
 export async function previewSearch(
   userId: string,
   draft: SearchDraft,
   overrides?: SearchOverrides,
-): Promise<SearchPreview | PlanError> {
+): Promise<SearchPreview | PlanError | { error: "too_many_searches" }> {
   const plan = await buildPlan(userId, draft, overrides);
   if ("error" in plan) return plan;
+  // detto gia' nell'anteprima: in chat il riepilogo da confermare non esce per una ricerca che non puo' partire
+  if (await searchQuotaReached(userId)) return { error: "too_many_searches" };
   const missing = await verificationMissing(userId);
   const m = missing === "user_not_found" ? [] : missing;
   const footballType = plan.criteria.footballType;
@@ -485,7 +499,7 @@ export type CreateSearchResult =
   | { ok: true; search: SearchView }
   | { ok: false; error: "active_search_exists"; searchId: string }
   | { ok: false; error: "verification_required"; missing: VerificationMissing }
-  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" | "outside_hours" | "not_available" };
+  | { ok: false; error: "no_eligible_fields" | "too_many_searches" | "invalid_start" | "start_in_past" | "start_too_far" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" | "outside_hours" | "not_available" };
 
 export interface CreateSearchOptions {
   channel?: OperationChannel;
@@ -551,12 +565,15 @@ export async function createSearch(
     })),
   };
 
-  let searchId: string;
+  let searchId: string | null;
   const dropped: string[] = [];
   try {
     searchId = await runTx(async (c) => {
       const { tx } = c;
       dropped.length = 0; // the transaction may be retried
+      // limite per utente: il lock mette in fila le creazioni dello stesso utente, cosi' il conteggio vede quelle gia' concluse
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`search-quota:${userId}`}))`);
+      if (await searchQuotaReached(userId, tx)) return null;
       // la nuova e' valida: solo ora si annulla quella che sostituisce (se nel frattempo e' finita, si crea e basta)
       if (existing) await cancelInTx(c, userId, existing, dropped);
       const row = await tx.transaction(async (sp) => {
@@ -619,6 +636,7 @@ export async function createSearch(
     throw e;
   }
 
+  if (!searchId) return { ok: false, error: "too_many_searches" };
   await evaluateSearch(searchId);
   const view = await getSearch(searchId);
   return { ok: true, search: view! };

@@ -74,7 +74,7 @@ async function world(opts: { primary?: "whatsapp" | "telegram" | "phone" | "pwa"
   if (primary === "whatsapp") await db.insert(schema.channelLinks).values({ userId: s.gestoreId, provider: "whatsapp", chatId: `+39333${Math.floor(1e6 + Math.random() * 8e6)}`, isPrimary: true });
   if (primary === "telegram") await db.insert(schema.channelLinks).values({ userId: s.gestoreId, provider: "telegram", chatId: `tg-${randomUUID()}`, isPrimary: true });
   if (primary === "pwa") await db.update(schema.users).set({ phoneVerifiedAt: null, phoneE164: null }).where(eq(schema.users.id, s.gestoreId));
-  if (opts.sub !== false) await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://push.example/${randomUUID()}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
+  if (opts.sub !== false) await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://fcm.googleapis.com/fcm/send/${randomUUID()}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
   return { w, s, f, playerId: p.id };
 }
 let day = 100;
@@ -221,7 +221,7 @@ describe("verifica: la riga viene trattenuta e poi confermata o inviata", () => 
     const fx = await world();
     const [other] = await db.insert(schema.users).values({ role: "gestore", name: "Altro", email: `${randomUUID()}@test.local` }).returning();
     await db.insert(schema.structureMembers).values({ structureId: fx.s.id, userId: other!.id });
-    const [sub] = await db.insert(schema.pushSubscriptions).values({ userId: other!.id, endpoint: `https://push.example/${randomUUID()}`, p256dh: "p".repeat(20), auth: "a".repeat(16) }).returning();
+    const [sub] = await db.insert(schema.pushSubscriptions).values({ userId: other!.id, endpoint: `https://fcm.googleapis.com/fcm/send/${randomUUID()}`, p256dh: "p".repeat(20), auth: "a".repeat(16) }).returning();
     const row = await newCheck(fx);
     await pass(row.id);
     const t = signAckToken({ subscriptionId: sub!.id, kind: "check", refId: (row.payload as { checkId: string }).checkId });
@@ -310,8 +310,8 @@ describe("ackUrl nei payload e conferma dal service worker", () => {
     await waitFor(() => (pushed.some((m) => m.payload.title === "Verifica disponibilità") ? true : undefined));
     const m = pushed.find((x) => x.payload.title === "Verifica disponibilità")!;
     expect(m.payload.ackUrl).toMatch(/^http:\/\/localhost:3000\/api\/push\/ack\?t=[\w.-]+$/);
-    const [sub] = await db.select().from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, fx.s.gestoreId));
-    expect(sub!.lastAlertSentAt).toBeTruthy();
+    // l'istante si scrive subito dopo l'invio
+    const sub = await waitFor(async () => (await db.select().from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, fx.s.gestoreId))).find((x) => x.lastAlertSentAt));
     expect(verifyAckToken(new URL(m.payload.ackUrl!).searchParams.get("t"))).toMatchObject({ subscriptionId: sub!.id, kind: "check" });
 
     const p2 = await fx.w.player({ order: [fx.f.id], auto: true });
@@ -394,7 +394,7 @@ describe("POST /api/me/push-subscriptions/status", () => {
     const fx = await world();
     const [sub] = await db.select().from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, fx.s.gestoreId));
     const status = async (endpoint: string) => (await as(fx.s.gestoreId).post("/api/me/push-subscriptions/status").send({ endpoint })).body as Record<string, unknown>;
-    expect(await status("https://push.example/unknown")).toMatchObject({ known: false, stale: false });
+    expect(await status("https://fcm.googleapis.com/fcm/send/unknown")).toMatchObject({ known: false, stale: false });
     expect(await status(sub!.endpoint)).toMatchObject({ known: true, stale: false, lastAlertSentAt: null, lastAckAt: null });
     const set = (v: Partial<typeof schema.pushSubscriptions.$inferInsert>) => db.update(schema.pushSubscriptions).set(v).where(eq(schema.pushSubscriptions.id, sub!.id));
     const ago = (s: number) => new Date(Date.now() - s * 1000);
@@ -506,7 +506,7 @@ describe("conferma in corsa, dispositivi non affidabili, impostazione cambiata (
     const f = await w.field(s.id);
     const p = await w.player({ order: [f.id], auto: true });
     await db.insert(schema.channelLinks).values({ userId: s.gestoreId, provider: "email", externalUserId: `e-${randomUUID()}`, isPrimary: true });
-    await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://push.example/${randomUUID()}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
+    await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://fcm.googleapis.com/fcm/send/${randomUUID()}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
     await search(p.id, slot(day++));
     const [mail] = await outbox({ kind: "check.request", structureId: s.id });
     const after = await pass(mail!.id);

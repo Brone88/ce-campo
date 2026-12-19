@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { hash, verify } from "@node-rs/argon2";
 import { and, desc, eq, gt, isNull, ne } from "drizzle-orm";
 import { Router, type Request } from "express";
+import type { RateLimitRequestHandler } from "express-rate-limit";
 import {
   EmailOtpRequestSchema,
   EmailOtpVerifySchema,
@@ -19,8 +20,9 @@ import { brand, env } from "../../config/env";
 import { playerTrialEnd } from "../../domain/plans";
 import { db, schema } from "../../db/client";
 import { inShortOperation } from "../../channels/ops";
-import { requestEmailOtp, requestPhoneOtp, requestReauthOtp, verifyEmailOtp, verifyPhoneOtp, verifyReauthOtp, type OtpRequestResult, type OtpVerifyResult } from "../../channels/verify/otp";
+import { activateSend, failSend, requestEmailOtp, requestPhoneOtp, requestReauthOtp, reserveSend, verifyEmailOtp, verifyPhoneOtp, verifyReauthOtp, type OtpRequestResult, type OtpVerifyResult } from "../../channels/verify/otp";
 import { findOwnerOfExternal, linkVerifiedEmail } from "../../channels/linking/links";
+import { detachUnprovenAccount } from "../../channels/linking/recovery";
 import { notifyContactChange } from "../../channels/verify/change-notice";
 import { normalizePhone } from "../../channels/phone";
 import { syncStripeEmail } from "../../billing/customer";
@@ -132,7 +134,13 @@ export function authRouter(opts: AppOptions): Router {
     res.status(201).json(await buildMe(userId));
   });
 
-  r.post("/login", strict, async (req, res) => {
+  // 10 accessi falliti ogni 15 minuti per email, da qualunque IP (i riusciti non contano), in memoria come gli altri.
+  // Compromesso: chi conosce l'email puo' bloccare l'accesso con password per quella finestra. Per questo e' breve e
+  // fissa (i tentativi rifiutati non la allungano), non tocca le sessioni aperte ne' Google, e il recupero password la azzera.
+  const loginKey = (email: unknown) => `login:${String(email ?? "").trim().toLowerCase().slice(0, 254)}`;
+  const loginFailures = limiter(opts.rateLimit, 15 * 60_000, 10, "rate_limited", { keyGenerator: (req) => loginKey((req.body as { email?: unknown } | undefined)?.email), skipSuccessfulRequests: true });
+
+  r.post("/login", strict, loginFailures, async (req, res) => {
     const body = parse(LoginRequestSchema, req.body);
     const [u] = await db.select().from(users).where(eq(users.email, body.email));
     const [m] = u
@@ -252,6 +260,9 @@ export function authRouter(opts: AppOptions): Router {
 
     const token = randomBytes(32).toString("base64url");
     const link = `${env.WEB_BASE_URL.replace(/\/$/, "")}/recupera?token=${token}`;
+    // oltre i limiti (una ogni 60 s, 5 l'ora) stessa risposta, senza invio: vale il link gia' spedito
+    const slot = await reserveSend(u.id, "password_reset", { target: u.email, ttlMs: RESET_TTL_MS, codeHash: sha256(token), method: "email_link" });
+    if (!slot.ok) return void res.json({ ok: true });
     try {
       await inShortOperation({ type: "verification", userId: u.id, actorRole: u.role, channel: "email" }, async () => {
         const subject = `${brand.serviceName} - Recupera l'accesso`;
@@ -262,17 +273,9 @@ export function authRouter(opts: AppOptions): Router {
         });
       });
       // un nuovo invio invalida i precedenti
-      await db.update(verifications).set({ consumedAt: new Date() }).where(and(eq(verifications.userId, u.id), eq(verifications.kind, "password_reset"), isNull(verifications.consumedAt)));
-      await db.insert(verifications).values({
-        userId: u.id,
-        kind: "password_reset",
-        target: u.email,
-        codeHash: sha256(token),
-        expiresAt: new Date(Date.now() + RESET_TTL_MS),
-        lastSentAt: new Date(),
-        method: "email_link",
-      });
+      await activateSend(u.id, "password_reset", slot.id);
     } catch (e) {
+      await failSend(slot.id);
       console.error("[auth] password reset send failed:", (e as Error).message);
     }
     res.json({ ok: true });
@@ -281,27 +284,28 @@ export function authRouter(opts: AppOptions): Router {
   r.post("/password/reset", strict, async (req, res) => {
     const body = parse(PasswordResetSchema, req.body);
     const passwordHash = await hash(body.password);
-    const userId = await db.transaction(async (tx) => {
+    const user = await db.transaction(async (tx) => {
+      const open = and(eq(verifications.kind, "password_reset"), eq(verifications.codeHash, sha256(body.token)), isNull(verifications.consumedAt), gt(verifications.expiresAt, new Date()));
+      const [found] = await tx.select({ userId: verifications.userId }).from(verifications).where(open);
+      if (!found?.userId) return null;
+      // prima la riga utente, poi il token: stesso ordine di chi apre un nuovo link
+      const [u] = await tx.select({ id: users.id, email: users.email }).from(users).where(eq(users.id, found.userId)).for("no key update");
       const [row] = await tx
         .update(verifications)
         .set({ consumedAt: new Date() })
-        .where(
-          and(
-            eq(verifications.kind, "password_reset"),
-            eq(verifications.codeHash, sha256(body.token)),
-            isNull(verifications.consumedAt),
-            gt(verifications.expiresAt, new Date()),
-          ),
-        )
+        .where(open)
         .returning({ userId: verifications.userId });
-      if (!row?.userId) return null;
+      if (!u || !row?.userId) return null;
+      // email mai provata: chi ha registrato l'account potrebbe non essere chi ha la casella
+      await detachUnprovenAccount(tx, u.id);
       const [existing] = await tx.select({ id: authMethods.id }).from(authMethods).where(and(eq(authMethods.userId, row.userId), eq(authMethods.type, "password")));
       if (existing) await tx.update(authMethods).set({ passwordHash }).where(eq(authMethods.id, existing.id));
       else await tx.insert(authMethods).values({ userId: row.userId, type: "password", passwordHash });
-      return row.userId;
+      return u;
     });
-    if (!userId) return void res.status(400).json({ error: "invalid_or_expired_token" });
-    await destroyUserSessions(userId); // chiude le altre sessioni
+    if (!user) return void res.status(400).json({ error: "invalid_or_expired_token" });
+    await destroyUserSessions(user.id); // chiude le altre sessioni
+    await (loginFailures as Partial<RateLimitRequestHandler>).resetKey?.(loginKey(user.email)); // assente coi limitatori spenti
     res.json({ ok: true });
   });
 
@@ -405,14 +409,17 @@ export function authRouter(opts: AppOptions): Router {
         if (hasGoogle) return void fail("google_email_exists");
         const now = new Date();
         await db.transaction(async (tx) => {
-          await tx.insert(authMethods).values({ userId: existing.id, type: "google", googleSub: claims.sub!, label: "Google", lastUsedAt: now });
           if (!existing.emailVerifiedAt) {
             // Chi ha messo la password non ha mai provato la casella, chi arriva da Google si': la password
             // (forse di chi ha pre-registrato l'email altrui) si toglie. Si ricrea da /recupera.
+            // Prima di segnare l'email verificata: via anche canali, push, telefono e identita' collegati prima di oggi.
+            await detachUnprovenAccount(tx, existing.id);
             await tx.update(users).set({ emailVerifiedAt: now }).where(eq(users.id, existing.id));
             await tx.delete(authMethods).where(and(eq(authMethods.userId, existing.id), eq(authMethods.type, "password")));
             await linkVerifiedEmail(tx, existing.id, email);
           }
+          // dopo la pulizia, che toglie ogni Google collegato prima
+          await tx.insert(authMethods).values({ userId: existing.id, type: "google", googleSub: claims.sub!, label: "Google", lastUsedAt: now });
         });
         if (!existing.emailVerifiedAt) await destroyUserSessions(existing.id);
         const cancelled = await cancelPendingDeletion(existing.id);

@@ -192,7 +192,7 @@ describe("typed client against the real API", () => {
   });
 
   it("admin flows through the typed client", async () => {
-    resetAdminLockouts();
+    await resetAdminLockouts();
     const w = new World();
     const p = await w.player();
     const srv = await listen();

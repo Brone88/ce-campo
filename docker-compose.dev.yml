@@ -1,8 +1,14 @@
 # Sviluppo: docker compose -f docker-compose.yml -f docker-compose.dev.yml up postgres api
+# Con SPID e IdP di test: docker compose -f docker-compose.yml -f docker-compose.dev.yml --env-file server/.env \
+#   --profile spid --profile spid-test up   (l'adapter riceve le sue variabili solo da --env-file)
+# Le porte ascoltano solo sulla macchina di sviluppo (127.0.0.1), non sulla rete locale.
 services:
   postgres:
+    environment:
+      # Password predefinita: solo in dev.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cecampo}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
 
   api:
     build:
@@ -13,10 +19,23 @@ services:
     command: ["node_modules/.bin/tsx", "watch", "--clear-screen=false", "src/index.ts"]
     environment:
       APP_MODE: dev
+      DATABASE_URL: postgres://cecampo:${POSTGRES_PASSWORD:-cecampo}@postgres:5432/cecampo
       CHOKIDAR_USEPOLLING: "true"
     ports:
-      - "${PORT:-3000}:${PORT:-3000}"
+      - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
     volumes:
       - ./server/src:/app/server/src
       - ./server/config:/app/server/config
       - ./packages/shared/src:/app/packages/shared/src
+
+  # IdP di test con certificato autofirmato: fidato, e TLS non verificato, solo qui e in staging.
+  spid-express-app:
+    environment:
+      NODE_ENV: dev
+      NODE_TLS_REJECT_UNAUTHORIZED: "0"
+      SPID_TESTENV_URL: ${SPID_TESTENV_URL:-https://spid-testenv2:8088}
+      SPID_VALIDATOR_URL:
+
+  spid-testenv2:
+    ports:
+      - "127.0.0.1:8088:8088"

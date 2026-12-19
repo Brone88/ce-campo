@@ -338,13 +338,14 @@ describe("richieste e verifiche dell'OTP del telefono", () => {
   const openRows = (userId: string) =>
     db.select().from(schema.verifications).where(and(eq(schema.verifications.userId, userId), eq(schema.verifications.kind, "phone_otp"), isNull(schema.verifications.consumedAt)));
 
-  it("richieste simultanee: resta un solo codice aperto; l'altro numero da' 404", async () => {
+  it("richieste simultanee per due numeri: parte un solo SMS, l'altra attende (#155)", async () => {
     const c = await setup();
     await db.update(schema.users).set({ phoneE164: null, phoneVerifiedAt: null }).where(eq(schema.users.id, c.id));
     const a = newPhone();
     const b = newPhone();
     const out = await Promise.all([a, b].map((phone) => c.agent.post("/api/auth/phone/otp/request").send({ phone })));
-    expect(out.map((r) => r.status)).toEqual([200, 200]);
+    expect(out.map((r) => r.status).sort()).toEqual([200, 429]);
+    expect(sent.verifications.filter((x) => x.phone === a || x.phone === b)).toHaveLength(1);
     const open = await openRows(c.id);
     expect(open).toHaveLength(1);
     const [keep, lost] = open[0]!.target === a ? [a, b] : [b, a];

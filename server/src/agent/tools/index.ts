@@ -2,6 +2,7 @@
 import type { TurnCtx } from "../turn";
 import { gestoreTools } from "./gestore";
 import { playerTools } from "./player";
+import { markToolOutput, stripMarks } from "../untrusted";
 import type { ToolDef } from "./types";
 
 export const ALL_TOOLS: ToolDef[] = [...playerTools, ...gestoreTools];
@@ -29,7 +30,7 @@ export async function callTool(t: TurnCtx, name: string, rawArgs: unknown): Prom
   let args: unknown = rawArgs;
   if (typeof rawArgs === "string") {
     try {
-      args = rawArgs.trim() ? JSON.parse(rawArgs) : {};
+      args = rawArgs.trim() ? JSON.parse(stripMarks(rawArgs)) : {};
     } catch {
       return { error: "invalid_arguments", detail: "json" };
     }
@@ -37,7 +38,9 @@ export async function callTool(t: TurnCtx, name: string, rawArgs: unknown): Prom
   const parsed = tool.schema.safeParse(args ?? {});
   if (!parsed.success) return { error: "invalid_arguments", issues: parsed.error.issues.slice(0, 5).map((i) => `${i.path.join(".")}: ${i.message}`) };
   try {
-    return await tool.run(t, parsed.data);
+    const out = await tool.run(t, parsed.data);
+    // al giocatore il testo della struttura arriva come dato; gli strumenti del gestore marcano da sé quello del giocatore
+    return t.user.role === "player" ? markToolOutput(out) : out;
   } catch (e) {
     console.error(`[agent] tool ${name} failed:`, (e as Error).message);
     return { error: "tool_failed" };

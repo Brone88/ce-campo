@@ -39,6 +39,14 @@ const fillAndSubmit = () => {
   fireEvent.click(screen.getByRole("button", { name: it["action.crea-account"] }));
 };
 
+/** Compila i campi non elencati in `skip` e invia. */
+const fillRest = (...skip: string[]) => {
+  const values: Record<string, string> = { Nome: "Luca", Cognome: "Rossi", Email: "luca@example.com", Password: "password123" };
+  for (const [label, value] of Object.entries(values)) if (!skip.includes(label)) fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: it["action.crea-account"] }));
+};
+
 /** Il messaggio d'errore sta nello stesso FieldBox del campo: label, controllo e alert hanno lo stesso contenitore. */
 const boxOf = (label: string) => {
   const input = screen.getByLabelText(label);
@@ -88,6 +96,44 @@ describe("registrazione giocatore", () => {
     expect(alert).toHaveTextContent(it["register.invalid"]);
     expect(within(boxOf("Password")).getByRole("alert")).toBe(alert);
     expect(within(boxOf("Email")).queryByRole("alert")).toBeNull();
+  });
+
+  test.each([
+    ["Nome", "Luca (admin)"],
+    ["Cognome", 'Rossi "x"'],
+    ["Nome", "1234"],
+  ])("caratteri non ammessi in %s («%s»): errore sotto quel campo, niente invio; sparisce correggendo (Trello #155)", async (label, value) => {
+    const fn = stubFetch(201, {});
+    renderRegister();
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fillRest(label);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(it["register.invalidName"]);
+    expect(boxOf(label)).toContainElement(alert);
+    expect(boxOf("Password")).not.toContainElement(alert);
+    expect(fn).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(label), { target: { value: "Anna-Maria D'Arco" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("nomi con accenti, apostrofi, trattini e altre scritture si inviano", async () => {
+    const fn = stubFetch(201, {});
+    renderRegister();
+    fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "José-María" } });
+    fireEvent.change(screen.getByLabelText("Cognome"), { target: { value: "O’Neill 李" } });
+    fillRest("Nome", "Cognome");
+    await vi.waitFor(() => expect(fn).toHaveBeenCalled());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("nome rifiutato dal server (invalid_name): errore sotto il campo indicato, non sotto la password", async () => {
+    stubFetch(400, { error: "invalid_request", issues: [{ path: "lastName", message: "invalid_name" }] });
+    renderRegister();
+    fillAndSubmit();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(it["register.invalidName"]);
+    expect(boxOf("Cognome")).toContainElement(alert);
+    expect(boxOf("Password")).not.toContainElement(alert);
   });
 
   test("termini e informativa sono link che si aprono in una nuova scheda; la frase è quella del catalogo", () => {

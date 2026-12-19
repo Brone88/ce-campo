@@ -23,6 +23,16 @@ const GROUPS: Record<string, OperationType[]> = {
 };
 const groupOf = (t: OperationType) => Object.entries(GROUPS).find(([, ts]) => ts.includes(t))?.[0] ?? "altro";
 
+/**
+ * Cella del CSV. Un testo che Excel leggerebbe come formula (= + - @ tab CR in testa: es. il nome di una struttura) prende un apostrofo davanti;
+ * i numeri, anche negativi, restano numeri.
+ */
+export function csvCell(v: unknown): string {
+  let s = v == null ? "" : String(v);
+  if (/^[=+\-@\t\r]/.test(s) && !/^-\d+([.,]\d+)?$/.test(s)) s = `'${s}`;
+  return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
 const q = (req: Request, k: string) => (typeof req.query[k] === "string" && req.query[k] ? (req.query[k] as string) : undefined);
 
 interface Filters {
@@ -646,10 +656,6 @@ export function adminReportRouter(): Router {
     const f = filtersOf(req);
     const level = q(req, "level") === "event" ? "event" : q(req, "level") === "cycle" ? "cycle" : "operation";
     const names = new Map((await db.select({ id: structures.id, name: structures.name }).from(structures)).map((s) => [s.id, s.name]));
-    const esc = (v: unknown) => {
-      const s = v == null ? "" : String(v);
-      return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
     const lines: string[] = [];
     if (level === "cycle") {
       // una riga per ciclo, stesse colonne della vista «Per prenotazione» (docs/07 §11.4)
@@ -660,7 +666,7 @@ export function adminReportRouter(): Router {
         if (outcome && c.outcome !== outcome) continue;
         lines.push(
           [c.searchId, c.searchedAt.toISOString(), c.outcome, c.lostInArbitration, c.structureName, c.channel, eur(c.costMicros), ...CYCLE_ITEMS.map((i) => eur(c.items[i])), c.checksOpened, c.checksReused, c.events, c.missingEvents, cycleCoverage(c).toFixed(4), f.dataMode, f.markup]
-            .map(esc)
+            .map(csvCell)
             .join(";"),
         );
       }
@@ -669,7 +675,7 @@ export function adminReportRouter(): Router {
       for (const a of await loadOps(f)) {
         lines.push(
           [a.op.id, a.op.type, a.op.outcome, a.op.structureId, a.op.structureId ? names.get(a.op.structureId) : "", a.op.channel, a.op.actorRole, a.op.dataMode, a.op.startedAt.toISOString(), a.op.endedAt?.toISOString(), eur(a.costMicros), eur(Math.round(a.costMicros * f.markup)), credits(a.costMicros, f.markup), a.events, a.missingEvents, f.markup]
-            .map(esc)
+            .map(csvCell)
             .join(";"),
         );
       }
@@ -688,7 +694,7 @@ export function adminReportRouter(): Router {
       for (const x of evs) {
         lines.push(
           [x.e.id, x.e.operationId, x.t, x.e.provider, x.e.metric, x.e.quantity, x.e.unit, x.e.model, x.e.priceVersionId, x.version, effectiveCostOrNull(x.e) == null ? "" : eur(effectiveCostOrNull(x.e)!), x.e.missing, x.e.missingReason, x.e.occurredAt.toISOString(), x.e.dataMode, f.markup]
-            .map(esc)
+            .map(csvCell)
             .join(";"),
         );
       }

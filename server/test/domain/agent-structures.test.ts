@@ -464,7 +464,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     ]);
     await say(p.id, "voglio la struttura A");
     const out = JSON.parse((JSON.parse(fake.outputs[2]!) as Array<{ output: string }>)[0]!.output);
-    expect(out).toMatchObject({ status: "no_eligible_fields", named: [A.name], alternativesAvailable: 1 });
+    expect(out).toMatchObject({ status: "no_eligible_fields", named: [`⟦${A.name}⟧`], alternativesAvailable: 1 });
     expect(out.availableFootballTypes ?? []).not.toContain(5);
   });
 
@@ -810,7 +810,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     ]);
     const out = fake.outputs[2]!;
     expect(out).toContain("alternatives_offered");
-    expect(out).toContain(JSON.stringify({ name: A.name, status: "Chiuso" }).replace(/"/g, '\\"'));
+    expect(out).toContain(JSON.stringify({ name: `⟦${A.name}⟧`, status: "⟦Chiuso⟧" }).replace(/"/g, '\\"'));
   });
 
   /* ───────── Named structure profiles in chat (Trello #100) ───────── */

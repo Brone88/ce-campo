@@ -20,6 +20,12 @@ export const app = {
   "dictation.denied": "Microfono non disponibile. Controlla i permessi del browser.", // TODO(copy:app)
   "dictation.unsupported": "La dettatura non è supportata da questo browser.", // TODO(copy:app)
   "dictation.failed": "Trascrizione non riuscita. Riprova.", // TODO(copy:app)
+  // Limiti della dettatura (Trello #155)
+  "dictation.limit": "Hai dettato molti messaggi in poco tempo. Riprova più tardi, oppure scrivi il messaggio.", // TODO(copy:app)
+  "dictation.inProgress": "Sto ancora trascrivendo il messaggio di prima. Aspetta che finisca e riprova.", // TODO(copy:app)
+  "dictation.planLimit": "Per oggi hai raggiunto il limite di messaggi del piano Free. Riprova domani o passa al piano Completo.", // TODO(copy:app)
+  "dictation.serviceSuspended": "Il servizio è sospeso: per ora non posso trascrivere. Per ripartire attiva l'abbonamento.", // TODO(copy:app)
+  "dictation.tooLong": "Il messaggio vocale è troppo lungo. Registrane uno più breve.", // TODO(copy:app)
 
   "chat.newChat": "Nuova chat", // TODO(copy:app)
   "chat.newChatTitle": "Cancellare la conversazione e ricominciare?", // TODO(copy:app)
@@ -61,6 +67,7 @@ export const app = {
   "auth.googleEmailExists": "Esiste già un account con questa email. Accedi con email e password.", // TODO(copy:app)
   "auth.googleFailed": "Accesso con Google non riuscito. Riprova o accedi con email e password.", // TODO(copy:app)
   "register.invalid": "Controlla i dati: la password richiede almeno 8 caratteri.", // TODO(copy:app)
+  "register.invalidName": "Ci sono caratteri non ammessi. Usa lettere, numeri, spazi, apostrofi, trattini e punti.", // TODO(copy:app) — #155
 
   // Verifiche
   "verify.email": "Verifica la tua email", // TODO(copy:app)
@@ -87,6 +94,9 @@ export const app = {
   "form.hidePassword": "Nascondi password",
   "form.startNotAligned": "Scegli un orario alle :00 o alle :30.", // TODO(copy:app) — #123
   "form.outsideHours": "Quest'orario è fuori dagli orari di apertura della struttura.", // TODO(copy:app) — #146
+  // Limiti alle ricerche (Trello #155): 10 l'ora e 30 in 24 ore; inizio entro 90 giorni
+  "search.err.tooMany": "Hai avviato molte ricerche in poco tempo. Aspetta un po' e riprova.", // TODO(copy:app)
+  "search.err.tooFar": "Puoi prenotare fino a 90 giorni prima. Scegli una data più vicina.", // TODO(copy:app)
   "form.invalidDate": "Scegli una data e un’ora future.", // TODO(copy:app)
 
   // Righe per struttura (ricerca, riepilogo, preferenze): testi che il design non scrive

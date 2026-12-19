@@ -1335,7 +1335,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     ]);
     await say(b.userId!, "com'è andata?", "player");
     const out = JSON.parse((fake.modelInputs[1] as Array<{ output: string }>)[0]!.output) as Record<string, unknown>;
-    expect(out).toMatchObject({ code: b.code, conflict: { status: "open", reason: "closure", details: null }, reasonText: "Chiusura" });
+    expect(out).toMatchObject({ code: b.code, conflict: { status: "open", reason: "closure", details: null }, reasonText: "⟦Chiusura⟧" });
   });
   it("cancel_booking (giocatore): scheda con «Annulla la prenotazione» / «No, la tengo», nulla annullato senza conferma; il tap annulla e avvisa la struttura", async () => {
     const { s, b } = await bookedGestore();

@@ -15,6 +15,7 @@ import { copy } from "../../src/agent/copy";
 import { getSearch } from "../../src/domain";
 import { groupPhotoUrl } from "../../src/domain/field-photo";
 import { totp } from "../../src/http/totp";
+import { resetAdminLockouts } from "../../src/routes/admin/auth";
 import { readMultipart } from "../../src/http/multipart";
 import { MAX_PHOTO_BYTES } from "../../src/storage/field-photos";
 import { app, as, closeDb, db, slot, World } from "./helpers";
@@ -60,6 +61,7 @@ const getBinary = (url: string) =>
     });
 
 async function adminAgent() {
+  await resetAdminLockouts(); // ogni codice TOTP vale una volta sola
   const agent = request.agent(app);
   const l = await agent.post("/admin/api/auth/login").send({ email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD });
   const m = await agent.post("/admin/api/auth/mfa").send({ mfaToken: l.body.mfaToken, code: totp(env.ADMIN_TOTP_SECRET!) });

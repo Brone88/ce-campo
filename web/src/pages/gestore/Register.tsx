@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { GestoreRegisterSchema } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { StructureAddress, addressParts, emptyAddress, needsPick, savedAddress, type AddressValue } from "../../components/AddressCombobox/AddressCombobox";
 import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
 import { PasswordInput } from "../../components/PasswordInput/PasswordInput";
 import { TermsConsent } from "../../components/TermsConsent/TermsConsent";
 import { useToast } from "../../components/Toast/Toast";
-import { api, ApiError } from "../../core/api";
+import { api, ApiError, invalidNameField } from "../../core/api";
 import { useSetSession } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
 import { useRevealError } from "../../lib/useRevealError";
@@ -31,7 +32,7 @@ export function GestoreRegister() {
     retry: false,
   });
   const [busy, setBusy] = useState(false);
-  type Field = "structure" | "email" | "password";
+  type Field = "structure" | "name" | "email" | "password";
   const [error, setError] = useState<{ field: Field; message: string } | null>(null);
   const errorOf = (f: Field) => (error?.field === f ? error.message : undefined);
   const [v, setV] = useState({ structure: "", notes: "", name: "", email: "", password: "", passwordRepeat: "" });
@@ -73,6 +74,11 @@ export function GestoreRegister() {
     }
     if (v.password !== v.passwordRepeat) {
       setMismatch(true);
+      return;
+    }
+    // caratteri non ammessi nello username (Trello #155): l'errore sta sotto il suo campo, senza passare dal server
+    if (!GestoreRegisterSchema.shape.name.safeParse(v.name).success) {
+      setError({ field: "name", message: t("register.invalidName") });
       return;
     }
     setBusy(true);
@@ -118,6 +124,7 @@ export function GestoreRegister() {
       const c = err instanceof ApiError ? err.code : undefined;
       if (c === "invalid_invite" || c === "structure_has_manager") setInviteGone(true);
       else if (c === "email_in_use") setError({ field: "email", message: t("register.exists") });
+      else if (invalidNameField(err) === "name") setError({ field: "name", message: t("register.invalidName") });
       else if (c === "structure_name_taken") setError({ field: "structure", message: t("gestore.register.nameTaken") });
       else if (err instanceof ApiError && err.status < 500) setError({ field: "password", message: t("gestore.register.invalid") });
       else toast(t("err.network"));
@@ -183,7 +190,7 @@ export function GestoreRegister() {
             {(id) => <FieldTextarea id={id} maxLength={500} value={v.notes} onChange={set("notes")} />}
           </FieldBox>
         )}
-        <FieldBox label={t("gestore.register.username")}>
+        <FieldBox label={t("gestore.register.username")} error={errorOf("name")}>
           {(id) => <FieldInput id={id} autoComplete="nickname" maxLength={120} value={v.name} onChange={set("name")} />}
         </FieldBox>
         {inviteOk ? null : (

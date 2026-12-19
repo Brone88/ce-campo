@@ -26,9 +26,9 @@ beforeAll(async () => {
   const { migrateOnce } = await import("../domain/helpers");
   await migrateOnce();
 });
-beforeEach(() => {
+beforeEach(async () => {
   resetConfig();
-  resetAdminLockouts();
+  await resetAdminLockouts();
 });
 
 async function adminAgent() {

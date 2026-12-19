@@ -16,7 +16,8 @@ import { ProviderError } from "../../metering/providers/errors";
 import { sendEmail } from "../../metering/providers/resend";
 import { checkVerification, sendVerification } from "../../metering/providers/telnyx-verify";
 import { inShortOperation } from "../ops";
-import { normalizePhone } from "../phone";
+import { SEND_CAPS, SEND_DAY_MS, sendLimits } from "./send-limits";
+import { isOtpDestinationAllowed, normalizePhone } from "../phone";
 import { hmacHex, safeEqual } from "../secrets";
 import { env } from "../../config/env";
 
@@ -38,36 +39,78 @@ const generateCode = () => randomInt(0, 1_000_000).toString().padStart(6, "0");
 const hashCode = (userId: string, kind: string, target: string, code: string) =>
   hmacHex(env.SESSION_SECRET, `${kind}|${userId}|${target}|${code}`);
 
-async function cooldownLeft(userId: string, kind: Kind, target: string): Promise<number> {
-  const [last] = await db
-    .select({ at: v.lastSentAt })
-    .from(v)
-    .where(and(eq(v.userId, userId), eq(v.kind, kind), eq(v.target, target)))
-    .orderBy(desc(v.createdAt))
-    .limit(1);
-  if (!last?.at) return 0;
-  return Math.max(0, OTP_COOLDOWN_MS - (Date.now() - last.at.getTime()));
-}
-
 /** Ruolo dell'utente per l'operazione di consumo (i ruoli utente sono un sottoinsieme di ActorRole). */
 async function roleOf(userId: string): Promise<ActorRole> {
   const [u] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId));
   return u?.role ?? "player";
 }
 
+type SendKind = Kind | "password_reset";
+type Reservation = { ok: true; id: string; expiresAt: Date } | { ok: false; reason: "cooldown"; retryAfterSeconds: number };
+
 /**
- * Un nuovo invio (o un cambio di indirizzo) invalida i codici precedenti dello stesso scopo. Invalidazione e
- * inserimento stanno in una transazione con la riga utente bloccata: due richieste simultanee non lasciano due codici aperti.
+ * Prenota un invio prima di chiamare il provider: controlli e riga stanno nella stessa transazione con la riga utente
+ * bloccata, cosi' richieste simultanee non superano attesa e limiti. La riga nasce gia' consumata (codice inutilizzabile):
+ * la apre `activateSend` a invio riuscito; fino ad allora resta valido il codice precedente.
  */
-async function storeCode(userId: string, kind: Kind, values: Omit<typeof v.$inferInsert, "userId" | "kind">) {
+export async function reserveSend(userId: string, kind: SendKind, values: { target: string; ttlMs: number; codeHash?: string; method: string }): Promise<Reservation> {
+  return db.transaction(async (tx) => {
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+    const now = Date.now();
+    const rows = await tx
+      .select({ at: v.createdAt, sentAt: v.lastSentAt, target: v.target })
+      .from(v)
+      .where(and(eq(v.userId, userId), eq(v.kind, kind), gt(v.createdAt, new Date(now - SEND_DAY_MS))))
+      .orderBy(desc(v.createdAt));
+    // il telefono ha una sola attesa per utente, qualunque sia il numero; l'email una per indirizzo
+    const perTarget = kind === "email_otp" || kind === "reauth_otp";
+    let wait = 0;
+    for (const r of rows) if (r.sentAt && (!perTarget || r.target === values.target)) wait = Math.max(wait, r.sentAt.getTime() + OTP_COOLDOWN_MS - now);
+    for (const c of SEND_CAPS[kind]) {
+      const nth = rows[c.max - 1];
+      if (nth) wait = Math.max(wait, nth.at.getTime() + c.windowMs - now);
+    }
+    if (wait <= 0 && kind === "phone_otp") {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('otp:phone:global'))`);
+      const sentInDay = and(eq(v.kind, "phone_otp"), gt(v.createdAt, new Date(now - SEND_DAY_MS)), sql`${v.meta}->>'unsent' is distinct from 'true'`);
+      const nthSend = (where: typeof sentInDay, max: number) => tx.select({ at: v.createdAt }).from(v).where(where).orderBy(desc(v.createdAt)).offset(max - 1).limit(1);
+      const [sameNumber] = await nthSend(and(sentInDay, eq(v.target, values.target)), sendLimits.phoneNumberDailyMax);
+      if (sameNumber) wait = Math.max(1, sameNumber.at.getTime() + SEND_DAY_MS - now);
+      const [nth] = await nthSend(sentInDay, sendLimits.phoneGlobalDailyMax);
+      if (nth) {
+        console.error(`[otp] tetto globale raggiunto: ${sendLimits.phoneGlobalDailyMax} SMS di verifica in 24 ore, invii sospesi`);
+        wait = Math.max(wait, 1, nth.at.getTime() + SEND_DAY_MS - now);
+      }
+    }
+    if (wait > 0) return { ok: false as const, reason: "cooldown" as const, retryAfterSeconds: Math.ceil(wait / 1000) };
+    const at = new Date(now);
+    const expiresAt = new Date(now + values.ttlMs);
+    const [row] = await tx
+      .insert(v)
+      .values({ userId, kind, target: values.target, codeHash: values.codeHash ?? null, method: values.method, maxAttempts: OTP_MAX_ATTEMPTS, expiresAt, createdAt: at, lastSentAt: at, consumedAt: at, meta: { reserved: true } })
+      .returning({ id: v.id });
+    return { ok: true as const, id: row!.id, expiresAt };
+  });
+}
+
+/** Invio riuscito: il nuovo codice diventa l'unico aperto del suo scopo (riga utente bloccata, mai due codici aperti). */
+export async function activateSend(userId: string, kind: SendKind, id: string, meta: Record<string, unknown> | null = null): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
     await tx
       .update(v)
       .set({ consumedAt: new Date(), meta: { invalidated: true } })
       .where(and(eq(v.userId, userId), eq(v.kind, kind), isNull(v.consumedAt)));
-    await tx.insert(v).values({ ...values, userId, kind });
+    await tx.update(v).set({ consumedAt: null, meta }).where(eq(v.id, id));
   });
+}
+
+/**
+ * Invio fallito: nessun codice utilizzabile e nessuna attesa di 60 s, ma il tentativo conta nei limiti dell'utente.
+ * `unsent` (rifiuto esplicito del provider, nessun SMS partito) lo toglie dal tetto globale: un guasto non lo esaurisce.
+ */
+export async function failSend(id: string, unsent = false): Promise<void> {
+  await db.update(v).set({ lastSentAt: null, meta: { failed: true, unsent } }).where(eq(v.id, id));
 }
 
 async function verifyRow(
@@ -111,13 +154,12 @@ const isEmail = (e: string) => e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.t
 /** Invio del codice via email per `email_otp` (verifica del nuovo indirizzo) e `reauth_otp` (conferma d'identita'). */
 async function requestEmailCode(userId: string, kind: "email_otp" | "reauth_otp", email: string, subject: string, title: string, intro = "Il tuo codice di verifica è:", outro = "Il codice scade tra 10 minuti."): Promise<OtpRequestResult> {
   if (!isEmail(email)) return { ok: false, reason: "invalid_target" };
-  const left = await cooldownLeft(userId, kind, email);
-  if (left > 0) return { ok: false, reason: "cooldown", retryAfterSeconds: Math.ceil(left / 1000) };
+  const code = generateCode();
+  const slot = await reserveSend(userId, kind, { target: email, ttlMs: OTP_TTL_MS, codeHash: hashCode(userId, kind, email, code), method: "email" });
+  if (!slot.ok) return slot;
 
   const actorRole = await roleOf(userId);
   return inShortOperation({ type: "verification", userId, actorRole, channel: "email" }, async () => {
-    const code = generateCode();
-    const expiresAt = new Date(Date.now() + OTP_TTL_MS);
     try {
       await sendEmail({
         to: email,
@@ -126,17 +168,11 @@ async function requestEmailCode(userId: string, kind: "email_otp" | "reauth_otp"
       });
     } catch (e) {
       console.error("[otp] email send failed:", (e as Error).message);
+      await failSend(slot.id);
       return { ok: false as const, reason: "send_failed" as const };
     }
-    await storeCode(userId, kind, {
-      target: email,
-      codeHash: hashCode(userId, kind, email, code),
-      maxAttempts: OTP_MAX_ATTEMPTS,
-      expiresAt,
-      lastSentAt: new Date(),
-      method: "email",
-    });
-    return { ok: true as const, expiresAt };
+    await activateSend(userId, kind, slot.id);
+    return { ok: true as const, expiresAt: slot.expiresAt };
   }, (r) => r.ok);
 }
 
@@ -205,7 +241,7 @@ export async function verifyEmailOtp(userId: string, emailRaw: string, code: str
 
 export async function requestPhoneOtp(userId: string, phoneRaw: string, changeConfirmed = false): Promise<OtpRequestResult> {
   const phone = normalizePhone(phoneRaw);
-  if (!phone) return { ok: false, reason: "invalid_target" };
+  if (!phone || !isOtpDestinationAllowed(phone)) return { ok: false, reason: "invalid_target" };
   // Numero gia' verificato su un altro account: rifiuto senza dire quale.
   const [taken] = await db
     .select({ id: users.id })
@@ -213,28 +249,22 @@ export async function requestPhoneOtp(userId: string, phoneRaw: string, changeCo
     .where(and(eq(users.phoneE164, phone), ne(users.id, userId), gt(users.phoneVerifiedAt, new Date(0))))
     .limit(1);
   if (taken) return { ok: false, reason: "phone_in_use" };
-  const left = await cooldownLeft(userId, "phone_otp", phone);
-  if (left > 0) return { ok: false, reason: "cooldown", retryAfterSeconds: Math.ceil(left / 1000) };
+  const slot = await reserveSend(userId, "phone_otp", { target: phone, ttlMs: OTP_TTL_MS, method: "telnyx_verify" });
+  if (!slot.ok) return slot;
 
   const actorRole = await roleOf(userId);
   return inShortOperation({ type: "verification", userId, actorRole, channel: "system" }, async () => {
-    const expiresAt = new Date(Date.now() + OTP_TTL_MS);
     let providerRef: string;
     try {
       providerRef = (await sendVerification(phone)).providerRef;
     } catch (e) {
       console.error("[otp] phone send failed:", (e as Error).message);
+      // `code` c'e' solo se Telnyx ha risposto con un errore; dopo un timeout l'SMS potrebbe essere partito
+      await failSend(slot.id, e instanceof ProviderError && e.code !== undefined);
       return { ok: false as const, reason: "send_failed" as const, retryable: e instanceof ProviderError && e.retryable };
     }
-    await storeCode(userId, "phone_otp", {
-      target: phone,
-      maxAttempts: OTP_MAX_ATTEMPTS,
-      expiresAt,
-      lastSentAt: new Date(),
-      method: "telnyx_verify",
-      meta: { providerRef, changeConfirmed },
-    });
-    return { ok: true as const, expiresAt };
+    await activateSend(userId, "phone_otp", slot.id, { providerRef, changeConfirmed });
+    return { ok: true as const, expiresAt: slot.expiresAt };
   }, (r) => r.ok);
 }
 

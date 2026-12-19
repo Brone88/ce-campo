@@ -194,3 +194,246 @@ index 7120a73..960fce1 100644
  const doneCb = (ip: string | null, request: string, response: string) => {
    // tslint:disable-next-line: no-console
    console.log(`*************** Callback done: ${ip}`);
+# Later local changes (2026-12-19, Trello #155): test IdPs only when configured, no SAML in the logs, RelayState to the backend, non-root
+diff --git a/Dockerfile b/Dockerfile
+index 1e783a3..07c78d1 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -14,8 +14,8 @@ LABEL maintainer="https://developers.italia.it"
+ 
+ WORKDIR /usr/src/app
+ 
+-# openssl serve a entrypoint.sh, che genera il certificato dell'SP al primo avvio.
+-RUN apk add --no-cache openssl
++# openssl serve a entrypoint.sh, che genera il certificato dell'SP al primo avvio; su-exec per lasciare root.
++RUN apk add --no-cache openssl su-exec
+ 
+ COPY /package.json /usr/src/app/package.json
+ COPY --from=builder /home/circleci/src /usr/src/app/src
+@@ -46,9 +46,8 @@ ENV ENDPOINT_LOGIN="/login"
+ ENV ENDPOINT_METADATA="/metadata"
+ ENV ENDPOINT_LOGOUT="/logout"
+ 
+-ENV SPID_VALIDATOR_URL="http://localhost:8080"
+-ENV SPID_TESTENV_URL="https://spid-testenv2:8088"
+-
++# Nessun default per SPID_TESTENV_URL, SPID_VALIDATOR_URL e SPID_CIE_URL (metadata CIE di preproduzione):
++# chi li imposta rende fidato un IdP di test, quindi valgono solo se espliciti (mai in produzione).
+ 
+ ENV USE_HTTPS="false"
+ #ENV USE_HTTPS="true"
+@@ -74,6 +73,7 @@ ENV SERVICE_PROVIDER_TYPE="public"
+ #ENV CONTACT_PERSON_BILLING_EMAIL_ADDRESS="email@fatturazione.it"
+ #ENV CONTACT_PERSON_BILLING_TELEPHONE_NUMBER="telefono_fatture"
+ 
++# Parte come root solo per il volume dei certificati: entrypoint.sh poi esegue il comando come utente `node`.
+ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+ # Sviluppo con ricarica/debug: sovrascrivi il comando con `yarn dev` (nodemon --inspect).
+ CMD ["node", "dist/example.js"]
+diff --git a/entrypoint.sh b/entrypoint.sh
+index 84f965a..c2b6bce 100644
+--- a/entrypoint.sh
++++ b/entrypoint.sh
+@@ -4,8 +4,9 @@
+ set -eu
+ 
+ # Fail-fast: senza questi valori l'adapter partirebbe con default sbagliati (localhost, segreto vuoto).
+-: "${SPID_INTERNAL_SECRET:?SPID_INTERNAL_SECRET mancante (server/.env)}"
+-: "${PUBLIC_BASE_URL:?PUBLIC_BASE_URL mancante (server/.env)}"
++# Compose li legge per interpolazione: vanno passati con --env-file.
++: "${SPID_INTERNAL_SECRET:?SPID_INTERNAL_SECRET mancante (docker compose --env-file server/.env)}"
++: "${PUBLIC_BASE_URL:?PUBLIC_BASE_URL mancante (docker compose --env-file server/.env)}"
+ export ORG_URL="${PUBLIC_BASE_URL%/}/spid"
+ 
+ CERT="${METADATA_PUBLIC_CERT:-./certs/cert.pem}"
+@@ -19,6 +20,12 @@ if [ ! -s "$CERT" ] || [ ! -s "$KEY" ]; then
+     -keyout "$KEY" -out "$CERT"
+ fi
+ 
++# Da root a `node`: i volumi gia' esistenti hanno la chiave di root (0600), quindi prima si cambia il proprietario.
++if [ "$(id -u)" = 0 ]; then
++  chown node:node "$CERT" "$KEY"
++  exec su-exec node "$0" "$@"
++fi
++
+ # Il metadata dell'IdP di test si legge una sola volta, all'avvio (un fallimento viene ignorato e /login risponde 505).
+ # In staging passa dal tunnel (SPID_TESTENV_URL=https://spid-test.<dominio>): si aspetta fino a 90 s che risponda.
+ if [ -n "${SPID_TESTENV_URL:-}" ]; then
+diff --git a/src/environment.d.ts b/src/environment.d.ts
+index f214841..eb0e834 100644
+--- a/src/environment.d.ts
++++ b/src/environment.d.ts
+@@ -15,8 +15,10 @@ declare global {
+       ENDPOINT_LOGIN: string;
+       ENDPOINT_METADATA: string;
+       ENDPOINT_LOGOUT: string;
+-      SPID_VALIDATOR_URL: string;
+-      SPID_TESTENV_URL: string;
++      // solo per i test: assenti in produzione
++      SPID_VALIDATOR_URL?: string;
++      SPID_TESTENV_URL?: string;
++      SPID_CIE_URL?: string;
+       NODE_ENV: 'development' | 'production';
+       PORT?: string;
+       USE_HTTPS: string;
+diff --git a/src/example.ts b/src/example.ts
+index 960fce1..b4e88dc 100644
+--- a/src/example.ts
++++ b/src/example.ts
+@@ -27,11 +27,13 @@ const BACKEND_URL = new URL(process.env.SPID_BACKEND_URL || "http://backend:3000
+ 
+ const notifyBackend = (
+   resultToken: string,
+-  payload: any
++  payload: any,
++  relayState?: string
+ ): Promise<void> =>
+   new Promise((resolve, reject) => {
+     const body = JSON.stringify({
+       resultToken,
++      relayState,
+       name: payload.name,
+       familyName: payload.familyName,
+       fiscalNumber: payload.fiscalNumber
+@@ -103,15 +105,26 @@ export const SpidUser = t.intersection([
+ 
+ export type SpidUser = t.TypeOf<typeof SpidUser>;
+ 
++const completeUrl =
++  process.env.SPID_COMPLETE_URL ||
++  `${process.env.PUBLIC_BASE_URL || "http://localhost:3000"}/identity/spid/complete`;
++
+ const appConfig: IApplicationConfig = {
+   assertionConsumerServicePath: process.env.ENDPOINT_ACS,
+-  clientErrorRedirectionUrl: process.env.ENDPOINT_ERROR,
+-  clientLoginRedirectionUrl: process.env.ENDPOINT_ERROR,
++  // errors end like a login without result: the backend sends the user back to the web app
++  clientErrorRedirectionUrl: completeUrl,
++  clientLoginRedirectionUrl: completeUrl,
+   loginPath: process.env.ENDPOINT_LOGIN,
+   metadataPath: process.env.ENDPOINT_METADATA,
+   sloPath: process.env.ENDPOINT_LOGOUT
+ };
+ 
++// IdP di test: fidati solo se la loro variabile e' impostata (vuota = assente)
++const testIdpUrls = [
++  process.env.SPID_VALIDATOR_URL,
++  process.env.SPID_TESTENV_URL
++].filter((url): url is string => !!url);
++
+ /* tslint:disable:object-literal-sort-keys */
+ const serviceProviderConfig: IServiceProviderConfig = {
+   IDPMetadataUrl:
+@@ -150,14 +163,14 @@ const serviceProviderConfig: IServiceProviderConfig = {
+     ),
+     name: "Required attrs"
+   },
+-  spidCieUrl:
+-    "https://preproduzione.idserver.servizicie.interno.gov.it/idp/shibboleth?Metadata",
++  // preproduzione: "https://preproduzione.idserver.servizicie.interno.gov.it/idp/shibboleth?Metadata"
++  spidCieUrl: process.env.SPID_CIE_URL,
+   spidTestEnvUrl: process.env.SPID_TESTENV_URL,
+   spidValidatorUrl: process.env.SPID_VALIDATOR_URL,
+-  strictResponseValidation: {
+-    [process.env.SPID_VALIDATOR_URL]: true,
+-    [process.env.SPID_TESTENV_URL]: true
+-  }
++  strictResponseValidation: testIdpUrls.reduce<Record<string, boolean>>(
++    (acc, url) => ({ ...acc, [url]: true }),
++    {}
++  )
+ };
+ /* tslint:enable:object-literal-sort-keys */
+ 
+@@ -179,19 +192,19 @@ const samlConfig: SamlConfig = {
+   validateInResponseTo: true
+ };
+ 
+-const acs: AssertionConsumerServiceT = async userPayload => {
++const acs: AssertionConsumerServiceT = async (userPayload, relayState) => {
+   const resultToken = crypto
+     .randomBytes(32)
+     .toString("hex");
+ 
+   await notifyBackend(
+     resultToken,
+-    userPayload
++    userPayload,
++    relayState
+   );
+-
+-  const completeUrl =
+-    process.env.SPID_COMPLETE_URL ||
+-    `${process.env.PUBLIC_BASE_URL || "http://localhost:3000"}/identity/spid/complete`;
++  // solo l'esito: richiesta e risposta SAML contengono il codice fiscale
++  // tslint:disable-next-line: no-console
++  console.log("SPID: accesso riuscito, esito consegnato al backend");
+ 
+   return ResponsePermanentRedirect({
+     href: `${completeUrl}?result=${resultToken}`
+@@ -217,20 +230,10 @@ app.use(bodyParser.json());
+ app.use(bodyParser.urlencoded({ extended: true }));
+ app.use(passport.initialize());
+ 
+-const doneCb = (ip: string | null, request: string, response: string) => {
+-  // tslint:disable-next-line: no-console
+-  console.log(`*************** Callback done: ${ip}`);
+-  // tslint:disable-next-line: no-console
+-  console.log(`request: ${request}`);
+-  // tslint:disable-next-line: no-console
+-  console.log(`response: ${response}`);
+-};
+-
+ withSpid({
+   acs,
+   app,
+   appConfig,
+-  doneCb,
+   logout,
+   redisClient,
+   samlConfig,
+diff --git a/src/index.ts b/src/index.ts
+index 98f70f9..f59c9f6 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -46,7 +46,9 @@ import { getMetadataTamperer } from "./utils/saml";
+ 
+ // assertion consumer service express handler
+ export type AssertionConsumerServiceT = (
+-  userPayload: unknown
++  userPayload: unknown,
++  // RelayState echoed by the IdP, untrusted: the backend compares it with the session that started the login
++  relayState?: string
+ ) => Promise<
+   // tslint:disable-next-line: max-union-size
+   | IResponseErrorInternal
+@@ -135,7 +137,11 @@ const withSpidAuthMiddleware = (
+         );
+         return res.redirect(clientLoginRedirectionUrl);
+       }
+-      const response = await acs(user);
++      const relayState = req.body && req.body.RelayState;
++      const response = await acs(
++        user,
++        typeof relayState === "string" ? relayState : undefined
++      );
+       response.apply(res);
+     })(req, res, next);
+   };
+diff --git a/src/utils/saml.ts b/src/utils/saml.ts
+index e270bd9..d0577bf 100644
+--- a/src/utils/saml.ts
++++ b/src/utils/saml.ts
+@@ -327,10 +327,8 @@ export const getSamlOptions: MultiSamlConfig["getSamlOptions"] = (
+     // Get authnContext (SPID level) and forceAuthn from request payload
+     const maybeAuthOptions = getAuthSalmOptions(req, decodedResponse);
+     if (isNone(maybeAuthOptions)) {
+-      logger.debug(
+-        "SPID cannot find authnContext in response %s",
+-        decodedResponse
+-      );
++      // never log the response: it contains the user's fiscal code
++      logger.debug("SPID cannot find authnContext in response");
+     }
+     const authOptions = maybeAuthOptions.getOrElse({});
+     const options = {

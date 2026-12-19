@@ -53,17 +53,26 @@ In `production`, inoltre:
 
 - `PUBLIC_BASE_URL` e `WEB_BASE_URL` devono essere `https`;
 - `SESSION_SECRET` deve avere almeno 32 byte;
-- `SPID_IDP_ENTITY_ID` non può essere l'IdP di test (`xx_testenv2`).
+- `SPID_IDP_ENTITY_ID` non può essere l'IdP di test (`xx_testenv2`);
+- `SPID_TESTENV_URL` e `SPID_VALIDATOR_URL` non devono essere impostate: renderebbero fidato un IdP di test;
+- `TRUST_PROXY` deve essere un numero di hop (1-9) o un elenco di subnet, mai assente, `true` o `false`;
+- `ADMIN_PASSWORD` deve avere almeno 16 caratteri, `TELNYX_TOOLS_SECRET` e `SPID_INTERNAL_SECRET` almeno 24;
+- `COOKIE_SAMESITE` non può essere `none`.
+
+Il messaggio d'errore nomina la variabile, mai il valore.
 
 ## 3. Servizi Docker
 
 | Servizio | Immagine | Profilo | Note |
 |---|---|---|---|
-| `postgres` | `postgres:16-alpine` | sempre | volume `pgdata`; healthcheck `pg_isready`; password da `POSTGRES_PASSWORD` |
-| `api` | build `server/` | sempre | `env_file: server/.env`; porta `${PORT:-3000}`; healthcheck `/healthz`; migrazioni all'avvio (sotto `pg_advisory_lock`) e seed del listino |
+| `postgres` | `postgres:16-alpine` | sempre | volume `pgdata`; healthcheck `pg_isready`; password da `POSTGRES_PASSWORD`; sta su `db-network`, raggiungibile solo da `api` |
+| `api` | build `server/` | sempre | `env_file: server/.env`; porta `${PORT:-3000}`, pubblicata solo in dev (su `127.0.0.1`); healthcheck `/healthz`; migrazioni all'avvio (sotto `pg_advisory_lock`) e seed del listino |
 | `web` | build `web/` (Caddy) | `web` | **opzionale**: PWA e API sulla stessa origine. Non è il percorso di staging o produzione |
-| `spid-express-app`, `spid-testenv2`, `redis` | vedi sotto | `spid` | `spid-express-app` riceve solo le variabili SPID necessarie |
+| `spid-express-app`, `redis` | vedi sotto | `spid` | `spid-express-app` riceve solo le variabili SPID necessarie e gira come utente `node` |
+| `spid-testenv2` | vedi sotto | `spid-test` | IdP di test: solo dev e staging |
 | `cloudflared` | `cloudflare/cloudflared:2026.10.7` | `tunnel` | `tunnel run --token ${CLOUDFLARE_TUNNEL_TOKEN}`; non dipende da `web`, serve solo l'api |
+
+`docker-compose.yml` da solo è la base di produzione: nessuna porta di `api` e IdP di test sull'host, nessuna password predefinita, nessun IdP di test fidato. Porte (solo `127.0.0.1`) e default di sviluppo stanno in `docker-compose.dev.yml`. I log dei container ruotano (`json-file`, 3 file da 10 MB).
 
 **Avvio in dev (locale)**
 
@@ -72,6 +81,8 @@ pnpm install
 cp server/.env.example server/.env        # compila le variabili obbligatorie (sezione 4)
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up postgres api   # api con tsx watch, bind mount
 pnpm --filter @cecampo/web dev                                                    # Vite, proxy verso localhost:3000
+# con SPID e IdP di test (l'adapter riceve le variabili solo da --env-file)
+docker compose -f docker-compose.yml -f docker-compose.dev.yml --env-file server/.env --profile spid --profile spid-test up
 ```
 
 **Avvio in staging (NAS)**
@@ -86,7 +97,7 @@ Sul NAS:
 
 - **Dove sta:** `/share/CACHEDEV1_DATA/ce-campo-staging`, nome di progetto `ce-campo-staging`.
 - **Docker:** il binario è `/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker`, che in SSH non è nel `PATH`. Va impostato `DOCKER_CONFIG=/share/CACHEDEV1_DATA/ce-campo-staging/.docker`, perché la home di `Br1` non è scrivibile.
-- **Override:** `docker-compose.staging.yml` toglie le porte pubblicate (sul NAS la 3000 è già occupata) e dà a `cloudflared` i resolver `1.1.1.1`. Il DNS interno di Docker sul QNAP non risolve i record SRV del tunnel.
+- **Override:** `docker-compose.staging.yml` rende obbligatoria `POSTGRES_PASSWORD`, fa fidare l'adapter dell'IdP di test e dà a `cloudflared` i resolver `1.1.1.1`. Il DNS interno di Docker sul QNAP non risolve i record SRV del tunnel.
 - **Tunnel:** è dedicato, `ce-campo-staging`. Le regole di ingresso sono configurate in Cloudflare: `api.brugno.it` → `http://api:3000`, `spid-test.brugno.it` → `https://spid-testenv2:8088` (No TLS Verify).
 - **IdP di test:** l'immagine pubblicata `italia/spid-testenv2:1.1.0` esiste solo per amd64, e in emulazione QEMU la sua build va in crash. Si costruisce **una volta sola, sul NAS**: si estrae il sorgente del tag 1.1.0 con il Dockerfile del `dockerfile_inline` di `docker-compose.yml`, poi `tar czf - . | ssh nas "DOCKER_CONFIG=… docker build -t cecampo/spid-testenv2:1.1.0 -"`. Sul NAS non c'è `git`.
 
@@ -95,24 +106,27 @@ Sul NAS:
 cd /share/CACHEDEV1_DATA/ce-campo-staging && export DOCKER_CONFIG=$PWD/.docker
 D=/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker
 $D compose -p ce-campo-staging -f docker-compose.yml -f docker-compose.staging.yml --env-file server/.env \
-  --profile spid --profile tunnel ps          # oppure logs -f api, up -d --no-build, down
+  --profile spid --profile spid-test --profile tunnel ps          # oppure logs -f api, up -d --no-build, down
 ```
 
-In staging compose gira **sempre** con `--env-file server/.env` (anche per `down`, `logs`, `ps`): l'interpolazione `${VAR}` di `docker-compose.yml` legge solo la shell e il `.env` alla radice del repo, non `server/.env`. Senza `--env-file`, `POSTGRES_PASSWORD` ricadrebbe sul default `cecampo` e `CLOUDFLARE_TUNNEL_TOKEN` sarebbe vuoto (compose valuta `${VAR:?}` anche per i profili inattivi, quindi non lo si può usare per fermarsi). `spid-express-app` legge invece `server/.env` con `env_file` e `entrypoint.sh` si ferma se mancano `SPID_INTERNAL_SECRET` o `PUBLIC_BASE_URL`.
+In staging compose gira **sempre** con `--env-file server/.env` (anche per `down`, `logs`, `ps`): l'interpolazione `${VAR}` di `docker-compose.yml` legge solo la shell e il `.env` alla radice del repo, non `server/.env`. Senza `--env-file` compose si ferma subito, perché l'override di staging esige `POSTGRES_PASSWORD`. In `docker-compose.yml` invece non si può usare `${VAR:?}`: compose valuta ogni file per intero, anche per i profili inattivi, e si fermerebbero i comandi di dev. Lì la password vuota fa fallire la creazione del database. `entrypoint.sh` di `spid-express-app` si ferma se mancano `SPID_INTERNAL_SECRET` o `PUBLIC_BASE_URL`.
 
-**Postgres.** Il default `cecampo` della password vale solo in dev. In staging e produzione si imposta `POSTGRES_PASSWORD` (variabile di compose, letta con `--env-file`) prima del primo avvio: il volume `pgdata` ricorda la password con cui è stato creato. `POSTGRES_PASSWORD` deve essere URL-safe (solo lettere e cifre, es. `openssl rand -hex 24`): compose la interpola così com'è dentro `DATABASE_URL`, e caratteri come `@`, `:`, `/` o `#` la romperebbero.
+**Postgres.** Il default `cecampo` della password vale solo in dev (`docker-compose.dev.yml`). In staging e produzione si imposta `POSTGRES_PASSWORD` (variabile di compose, letta con `--env-file`) prima del primo avvio: il volume `pgdata` ricorda la password con cui è stato creato. `POSTGRES_PASSWORD` deve essere URL-safe (solo lettere e cifre, es. `openssl rand -hex 24`): compose la interpola così com'è dentro `DATABASE_URL`, e caratteri come `@`, `:`, `/` o `#` la romperebbero.
 
 **SPID in Docker**
 
-- `spid-express-app` legge `server/.env` (`env_file`): `SPID_INTERNAL_SECRET`, `PUBLIC_BASE_URL`, `SPID_COMPLETE_URL` (default dell'adapter `${PUBLIC_BASE_URL}/identity/spid/complete`) e `SPID_BACKEND_URL` (default `http://backend:3000`). `ORG_URL` (`${PUBLIC_BASE_URL}/spid`) lo ricava `entrypoint.sh`, che si ferma se mancano `SPID_INTERNAL_SECRET` o `PUBLIC_BASE_URL`. Il container parte con `node dist/example.js`; per sviluppare con nodemon e debug si sovrascrive il comando con `yarn dev`.
+- `spid-express-app` riceve solo le variabili elencate in `docker-compose.yml`, prese da `--env-file` (mai l'intero `server/.env`): `SPID_INTERNAL_SECRET`, `PUBLIC_BASE_URL`, `SPID_COMPLETE_URL` (default dell'adapter `${PUBLIC_BASE_URL}/identity/spid/complete`) e `SPID_BACKEND_URL` (default `http://backend:3000`). `ORG_URL` (`${PUBLIC_BASE_URL}/spid`) lo ricava `entrypoint.sh`, che si ferma se mancano `SPID_INTERNAL_SECRET` o `PUBLIC_BASE_URL`. Il container parte con `node dist/example.js`; per sviluppare con nodemon e debug si sovrascrive il comando con `yarn dev`.
 - Il certificato dell'SP si genera una sola volta, al primo avvio (`spid-adapter/entrypoint.sh`), e resta nel volume `spid-certs`. Non cambia a ogni build. Per rigenerarlo: `docker compose down`, poi `docker volume rm <progetto>_spid-certs`.
 - `spid-testenv2` parte da `spid-adapter/spid-testenv/config.yaml`, usato come modello: all'avvio `base_url` e `hostname` si sostituiscono con `SPID_TESTENV_BASE_URL` e `SPID_TESTENV_HOSTNAME`. Se sono vuoti restano i valori del file (dev). In staging: `SPID_TESTENV_BASE_URL=https://spid-test.brugno.it`, `SPID_TESTENV_HOSTNAME=spid-test.brugno.it`.
 - Chiave e certificato dell'IdP di test (`idp.key`, `idp.crt`) si generano al primo avvio e restano nel volume `spid-idp-conf` (montato su `/app/conf`): il certificato non cambia tra `down` e `up`. `config.yaml` è riscritto dal modello a ogni avvio. Per rigenerarli: `docker compose down`, poi `docker volume rm <progetto>_spid-idp-conf` (e va riletto il metadata dell'IdP lato SP).
 - Il metadata dell'SP si legge dentro Docker (`http://spid-express-app:3000/metadata`) e non passa dal tunnel.
 - Nell'altra direzione, l'SP legge il metadata dell'IdP di test da `SPID_TESTENV_URL`, una sola volta all'avvio. Il valore deve coincidere con l'entityID dell'IdP, cioè `SPID_TESTENV_BASE_URL`, altrimenti `/spid/login?entityID=xx_testenv2` risponde 505.
-  - In dev resta il default `https://spid-testenv2:8088`.
+  - Senza `SPID_TESTENV_URL` l'adapter non conosce nessun IdP di test. La passano solo gli override: `docker-compose.dev.yml` (default `https://spid-testenv2:8088`) e `docker-compose.staging.yml`, gli stessi che disattivano la verifica TLS. Lo stesso vale per `SPID_VALIDATOR_URL` e per `SPID_CIE_URL` (metadata CIE di preproduzione, non passata da compose).
   - In staging vale `https://spid-test.brugno.it` e la lettura passa dal tunnel. `entrypoint.sh` aspetta fino a 90 s che l'IdP risponda.
   - Se dopo un riavvio `/spid/login` risponde ancora 505, riavvia `spid-express-app`.
+- **Proxy `/spid`** (`routes/identity/spid.ts`): passano solo `GET /login`, `GET /metadata`, `POST /acs` e `POST /logout`, con un limite per IP (120 ogni 10 minuti). `/login` vale solo con l'`entityID` configurato e il cookie del tentativo; la query si ricostruisce da zero. Cookie e credenziali dell'utente non arrivano all'adapter.
+- **Legame fra esito e tentativo:** il proxy aggiunge a `/login` un `RelayState` ricavato dal cookie del tentativo, l'IdP lo restituisce, l'adapter lo riporta al backend e `/identity/spid/complete` accetta l'esito solo se coincide. API e adapter vanno quindi aggiornati insieme.
+- **Errori SPID:** l'adapter rimanda a `/identity/spid/complete` senza esito, che torna alla web app con `identity=error`.
 
 ## 4. Variabili d'ambiente (`server/.env`)
 
@@ -142,7 +156,7 @@ Le variabili si leggono una sola volta in `config/env.ts`.
 | Geocoding | `PHOTON_URL` (default `https://photon.komoot.io`) | istanza pubblica di Photon |
 | Telnyx | `TELNYX_INBOUND_WHITELIST` | tutti i numeri in ingresso |
 | Telnyx | `TELNYX_OUTBOUND_VOICE_PROFILE_ID` | il limite di chiamate in contemporanea delle Impostazioni admin non viene impostato su Telnyx |
-| Server | `PORT`, `CORS_ORIGINS`, `TRUST_PROXY`, `COOKIE_DOMAIN`, `COOKIE_SAMESITE`, `DATABASE_URL`, `WEBAUTHN_RP_ID`, `SPID_BACKEND_URL`, `SPID_COMPLETE_URL`, `SPID_IDP_ENTITY_ID` | default |
+| Server | `PORT`, `CORS_ORIGINS`, `TRUST_PROXY`, `COOKIE_DOMAIN`, `COOKIE_SAMESITE`, `DATABASE_URL`, `WEBAUTHN_RP_ID`, `SPID_BACKEND_URL`, `SPID_COMPLETE_URL`, `SPID_IDP_ENTITY_ID`, `SPID_TESTENV_URL` e `SPID_VALIDATOR_URL` (vietate in production) | default |
 | Brand | `AGENT_NAME` (può avere l'articolo: «Il Joker»), `AGENT_GENDER` (`m` oppure `f`: genere del nome se non comincia con un articolo; da `AGENT_NAME` si ricavano le forme «al», «del», «con il»… vedi docs/02 §20), `BRAND_SERVICE_NAME`, `BRAND_COMPANY_NAME`, `BRAND_TAGLINE`, `BRAND_POWERED_BY` | default |
 | Gestore | `GESTORE_CHECK_FALLBACK_MINUTES`, `GESTORE_FIELD_CHOICE_MINUTES`, `PHONE_RETRY_INTERVAL_MIN`, `PHONE_RETRY_MAX`, `PHONE_CONCURRENT_CALLS`, `PHONE_BUSY_DEFER_SEC` | default; modificabili da Admin → Impostazioni (`06-admin.md` sez. 16) |
 | Prenotazione | `MOVE_REQUESTS` | `off` (on: richieste di spostamento della partita dal giocatore alla struttura, D29; off: endpoint `disabled`, strumenti dell'agente e azioni web nascosti; `/api/config` espone `features.moveRequests`) |
@@ -208,7 +222,7 @@ Variabili del frontend (build): solo `VITE_API_BASE_URL` (vuota significa stessa
 | Output | `web/dist` |
 | Variabile | `VITE_API_BASE_URL=https://api.<dominio>` |
 
-`web/public/_headers` (no-cache su `/sw.js` e `/index.html`, immutabile su `/assets/*`, `nosniff`) arriva con la build. Il fallback SPA è quello predefinito di Pages: non c'è un `404.html` alla radice, quindi i percorsi sconosciuti ricevono `index.html`. Non serve un `_redirects`, e non va aggiunto: con `/* /index.html 200` anche un file di `/assets/` mancante riceveva `index.html` con stato 200 e la cache immutabile, e restava in cache (edge e browser) come se fosse il JS (Trello #133). `web/public/assets/404.html` fa rispondere `404` ai soli asset mancanti; Pages non applica `_headers` alle 404 (`Cache-Control: no-store`), quindi la 404 non resta in cache. Il file è escluso dal precache del service worker. Il Caddyfile dell'immagine Docker segue la stessa regola. Il service worker (`web/src/sw.ts`) scarica il precache con cache `reload`, rifiuta l'HTML al posto di un `.js`/`.css` e all'attivazione riscarica le voci di `/assets/` salvate come HTML (`swAssetGuard.ts`). **L'admin non è una PWA:** da `/admin` il service worker non si registra (`swUpdate.ts`), i chunk `assets/Admin*` sono fuori dal precache e `/admin` è nella denylist della navigazione, quindi le pagine dell'admin vanno sempre in rete.
+`web/public/_headers` (no-cache su `/sw.js` e `/index.html`, immutabile su `/assets/*`, intestazioni di sicurezza) arriva con la build. La CSP applicata è minima (`frame-ancestors`, `base-uri`, `object-src`); quella completa è in `Content-Security-Policy-Report-Only`: si applica dopo aver controllato in console che le schermate con accesso non diano violazioni. L'API manda le sue intestazioni da `app.ts` (CSP `default-src 'none'`). Il fallback SPA è quello predefinito di Pages: non c'è un `404.html` alla radice, quindi i percorsi sconosciuti ricevono `index.html`. Non serve un `_redirects`, e non va aggiunto: con `/* /index.html 200` anche un file di `/assets/` mancante riceveva `index.html` con stato 200 e la cache immutabile, e restava in cache (edge e browser) come se fosse il JS (Trello #133). `web/public/assets/404.html` fa rispondere `404` ai soli asset mancanti; Pages non applica `_headers` alle 404 (`Cache-Control: no-store`), quindi la 404 non resta in cache. Il file è escluso dal precache del service worker. Il Caddyfile dell'immagine Docker segue la stessa regola. Il service worker (`web/src/sw.ts`) scarica il precache con cache `reload`, rifiuta l'HTML al posto di un `.js`/`.css` e all'attivazione riscarica le voci di `/assets/` salvate come HTML (`swAssetGuard.ts`). **L'admin non è una PWA:** da `/admin` il service worker non si registra (`swUpdate.ts`), i chunk `assets/Admin*` sono fuori dal precache e `/admin` è nella denylist della navigazione, quindi le pagine dell'admin vanno sempre in rete.
 
 **Tunnel.** Si crea da Zero Trust, sezione Tunnels. Il token va in `CLOUDFLARE_TUNNEL_TOKEN` e gli hostname pubblici si configurano nella dashboard, non in compose. Con il tunnel davanti all'api il server vede un solo proxy: `TRUST_PROXY=1`.
 
@@ -223,7 +237,9 @@ Variabili del frontend (build): solo `VITE_API_BASE_URL` (vuota significa stessa
 | `WEB_BASE_URL` | `https://app.<dominio>` |
 | `PUBLIC_BASE_URL` | `https://api.<dominio>` |
 
-**Topologia di produzione.** Per ora è quella di staging: FE su Pages, API su una VPS dietro cloudflared (`TRUST_PROXY=1`). Se si sceglie Caddy con TLS diretto, cambia solo `TRUST_PROXY`.
+**Topologia di produzione.** Per ora è quella di staging: FE su Pages, API su una VPS dietro cloudflared (`TRUST_PROXY=1`). Se si sceglie Caddy con TLS diretto, cambia `TRUST_PROXY` e serve un override che pubblichi la porta dell'api su `127.0.0.1` (la base non pubblica porte). Avvio: `docker compose --env-file server/.env --profile tunnel up -d --build`, con il solo `docker-compose.yml`.
+
+**Prima di accendere SPID in produzione.** Il profilo `spid` non va avviato in produzione finché `spid-adapter` non è sostituito con librerie mantenute: oggi usa `passport-saml` 1.2.0, `xml-crypto` 1.4.0 e `xmldom` 0.1 su Node 10, che verificano le firme SAML e non ricevono più correzioni. I controlli già presenti (avvio rifiutato con un IdP di test, proxy `/spid` ristretto, esito legato al tentativo, adapter isolato) riducono l'esposizione ma non correggono quelle librerie.
 
 ## 9. Webhook da registrare
 

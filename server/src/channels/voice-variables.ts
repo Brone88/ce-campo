@@ -8,6 +8,7 @@ import { db, schema } from "../db/client";
 import { liveCandidates, wantedCandidates } from "../domain/slots";
 import { brand } from "../config/env";
 import { pendingChecks } from "../agent/queries";
+import { PLACE_MAX, cleanText } from "../agent/untrusted";
 import { spoken } from "./voice-calendar";
 import { CHAT_SIDE_CHANNELS, formatForVoice, recentActions } from "./recent-actions";
 import { baseVoiceVariables, renderNotification, todayForVoice } from "./templates";
@@ -63,14 +64,14 @@ export async function structureVariables(src: VoiceSource, existing: Record<stri
   // a check call lists the wanted candidates of its check only (wanted, else live): never every field of every format
   const open = checkId ? await checkPoolOf(checkId) : null;
   const checkPool = checkId ? (open?.pool.map((c) => c.name) ?? []) : undefined;
-  const out: Record<string, string> = { fields_list: (checkPool ?? fields.map((f) => f.name)).join(", ") };
+  const out: Record<string, string> = { fields_list: (checkPool ?? fields.map((f) => f.name)).map((n) => cleanText(n, PLACE_MAX)).join(", ") };
   if (open) {
     // all the active fields of the check's format, for «su tutti i campi» of a free alternative interval (Trello #99)
     const sameFormat = await db
       .select({ name: schema.fields.name })
       .from(schema.fields)
       .where(and(eq(schema.fields.structureId, open.check.structureId), eq(schema.fields.footballType, open.check.footballType), eq(schema.fields.status, "active")));
-    out.format_fields_list = sameFormat.map((f) => f.name).join(", ");
+    out.format_fields_list = sameFormat.map((f) => cleanText(f.name, PLACE_MAX)).join(", ");
     const phase = open.check.yesAt ? "choose_field" : "ask";
     const only = phase === "ask" ? (open.live.length === 1 ? open.live[0] : undefined) : open.pool.length === 1 ? open.pool[0] : undefined;
     const v = renderNotification(
@@ -81,7 +82,7 @@ export async function structureVariables(src: VoiceSource, existing: Record<stri
     out.question = v.question!;
     out.opening_line = v.opening_line!;
   }
-  if (!existing.structure_name && structures.length === 1) out.structure_name = structures[0]!.name;
+  if (!existing.structure_name && structures.length === 1) out.structure_name = cleanText(structures[0]!.name, PLACE_MAX);
   return out;
 }
 

@@ -25,6 +25,7 @@ import {
 } from "./queries";
 import type { LastNotice } from "./state";
 import type { TurnCtx } from "./turn";
+import { NAME_MAX, PLACE_MAX, cleanText, markStructureText, quoteUntrusted } from "./untrusted";
 
 /* ───────── Formattatori puri del contesto (testabili con righe fisse e `now`) ───────── */
 
@@ -41,7 +42,7 @@ export function formatPlayerBookings(rows: PlayerBookingContext[]): string[] {
     "Prenotazioni attive o appena iniziate (negli strumenti riferisciti ad esse col codice):",
     ...rows.map((b) =>
       [
-        `- ${codeOf(b.code)} · ${b.structureName} · ${b.fieldName} · ${slotLabel(b.startAt, b.endAt)} · ${PLAYER_STATUS[b.status] ?? b.status}`,
+        `- ${codeOf(b.code)} · ${quoteUntrusted(b.structureName, PLACE_MAX)} · ${quoteUntrusted(b.fieldName, PLACE_MAX)} · ${slotLabel(b.startAt, b.endAt)} · ${PLAYER_STATUS[b.status] ?? b.status}`,
         b.notes ? ` · ${plural(b.notes, "avviso della struttura", "avvisi della struttura")}` : "",
         b.retryOffer ? " · offerta «cerca un altro campo alla stessa ora» ancora disponibile (retry_search dopo il sì)" : "",
         b.pendingMove
@@ -82,7 +83,7 @@ export function formatGestoreBookings(rows: GestoreBookingContext[]): string[] {
     ...rows.map((b) =>
       [
         `- ${codeOf(b.code)} · ${b.structureName} · ${b.fieldName} · ${slotLabel(b.startAt, b.endAt)}`,
-        b.playerName ? ` · ${b.playerName}` : "",
+        b.playerName ? ` · ${quoteUntrusted(b.playerName, NAME_MAX)}` : "",
         b.status !== "BOOKED" ? ` · ${GESTORE_STATUS[b.status] ?? b.status}` : "",
         b.notes ? ` · ${plural(b.notes, "avviso inviato", "avvisi inviati")}` : "",
         b.pendingMove
@@ -106,9 +107,9 @@ export function formatGestoreMoveRequests(rows: GestoreMoveContext[]): string[] 
       ...theirs.map((m) =>
         [
           `- ${codeOf(m.code)} · ${m.structureName} · ${m.fieldName} · ${slotLabel(m.startAt, m.endAt)}`,
-          m.playerName ? ` · ${m.playerName}` : "",
+          m.playerName ? ` · ${quoteUntrusted(m.playerName, NAME_MAX)}` : "",
           ` · chiede di spostare a ${slotLabel(m.toStartAt, m.toEndAt)}`,
-          m.note ? ` · messaggio: «${m.note}»` : "",
+          m.note ? ` · messaggio: ${quoteUntrusted(m.note)}` : "",
         ].join(""),
       ),
     );
@@ -119,7 +120,7 @@ export function formatGestoreMoveRequests(rows: GestoreMoveContext[]): string[] 
       ...mine.map((m) =>
         [
           `- ${codeOf(m.code)} · ${m.structureName} · ${m.fieldName} · ${slotLabel(m.startAt, m.endAt)}`,
-          m.playerName ? ` · ${m.playerName}` : "",
+          m.playerName ? ` · ${quoteUntrusted(m.playerName, NAME_MAX)}` : "",
           ` · proposto: ${slotLabel(m.toStartAt, m.toEndAt)}${m.toFieldId !== m.fromFieldId ? ` · ${m.toFieldName}` : ""}${m.toPriceCents !== m.priceCents ? ` · ${euro(m.toPriceCents)}` : ""}`,
           m.oldSlot ? ` · orario attuale se accetta${m.onDecline === "cancel" ? " o rifiuta" : ""}: ${{ busy: "occupato da terzi", closed: "chiuso", open: "torna disponibile" }[m.oldSlot]}` : "",
           m.onDecline === "cancel" ? "; se il giocatore rifiuta la prenotazione viene annullata" : "; se rifiuta resta com'è",
@@ -136,7 +137,7 @@ export function formatGestoreNotices(rows: GestoreNoticeContext[], multi: boolea
   const shown = rows.slice(0, max);
   return [
     `Avvisi attivi delle strutture: ${rows.length} (visibili a chi cerca e a chi ha prenotato; notice_id negli strumenti):`,
-    ...shown.map((n) => `- notice_id=${n.id} · ${multi ? `${n.structureName} · ` : ""}${n.fieldName ?? whole} · «${n.text}»`),
+    ...shown.map((n) => `- notice_id=${n.id} · ${multi ? `${n.structureName} · ` : ""}${n.fieldName ?? whole} · «${cleanText(n.text)}»`),
     ...(rows.length > shown.length ? [`(altri ${rows.length - shown.length} non elencati)`] : []),
   ];
 }
@@ -187,7 +188,9 @@ export function formatLastNotice(ln: LastNotice | undefined, facts: LastNoticeFa
   if (!ln) return null;
   const parts = [NOTICE_LABEL[ln.kind] ?? ln.kind];
   const b = facts.booking;
-  if (b) parts.push(`${codeOf(b.code)} (${[b.structureName, b.fieldName, slotLabel(b.startAt, b.endAt), b.playerName].filter(Boolean).join(" · ")}), ora ${GESTORE_STATUS[b.status] ?? b.status}`);
+  // per il giocatore il luogo è testo della struttura; per il gestore il nome è testo del giocatore
+  const place = (v: string) => (ln.kind.startsWith("player.") ? quoteUntrusted(v, PLACE_MAX) : v);
+  if (b) parts.push(`${codeOf(b.code)} (${[place(b.structureName), place(b.fieldName), slotLabel(b.startAt, b.endAt), quoteUntrusted(b.playerName, NAME_MAX)].filter(Boolean).join(" · ")}), ora ${GESTORE_STATUS[b.status] ?? b.status}`);
   if (facts.check) parts.push(`${facts.check.structureName} · campo da calcio a ${facts.check.footballType} · ${slotLabel(facts.check.startAt, facts.check.endAt)}`);
   const tail = ln.kind === "player.option_lost" ? "" : " Un «sì», «no», «annullala» o «avvisa che…» senza altro contesto si riferisce a questo.";
   return `Ultimo avviso in questa chat: ${parts.join(": ")} (${agoLabel(now, new Date(ln.at))}).${tail}`;
@@ -220,8 +223,8 @@ async function playerBlock(t: TurnCtx): Promise<string> {
   const { user, prefs } = await playerContext(t.user.id);
   const missing = await verificationMissing(t.user.id);
   const canBook = Array.isArray(missing) && missing.length === 0;
-  const fullName = user?.name ?? t.user.name;
-  const lines = [`Utente: ${firstNameOf({ firstName: user?.firstName, name: fullName })}. Nome completo: ${fullName}. Può prenotare: ${canBook ? "sì" : `no (mancano: ${Array.isArray(missing) ? missing.join(", ") : "?"})`}.`];
+  const fullName = cleanText(user?.name ?? t.user.name, NAME_MAX);
+  const lines = [`Utente: ${cleanText(firstNameOf({ firstName: user?.firstName, name: fullName }), NAME_MAX)}. Nome completo: ${fullName}. Può prenotare: ${canBook ? "sì" : `no (mancano: ${Array.isArray(missing) ? missing.join(", ") : "?"})`}.`];
   if (prefs) {
     lines.push(
       `Preferenze: sport ${prefs.footballType ? `calcio a ${prefs.footballType}` : "non impostato"}, raggio ${prefs.radiusKm} km, budget ${prefs.maxPriceCents != null ? `max ${euro(prefs.maxPriceCents)}` : "nessun limite"}, prenotazione ${prefs.automaticBookingDefault ? "automatica" : "manuale"}, posizione ${prefs.homeLat != null ? (prefs.homeLabel ?? "impostata") : "non impostata"}, strutture della preferenza personale: ${prefs.orderedStructureIds.length} in ordine di preferenza, ${prefs.excludedStructureIds.length} escluse (le applica preview_search: non chiederle).`,
@@ -240,14 +243,14 @@ async function playerBlock(t: TurnCtx): Promise<string> {
     lines.push("Nessuna ricerca attiva.");
     const last = await getRecentNoAvailability(t.user.id);
     if (last) {
-      lines.push(`L'ultima ricerca (${slotLabel(last.startAt, last.endAt)}, ${last.footballType ? `calcio a ${last.footballType}, ` : ""}strutture: ${last.structures.join(", ") || "nessuna"}) si è chiusa senza disponibilità; se il giocatore vuole riprovare, proponi un altro orario con le stesse strutture.`);
+      lines.push(`L'ultima ricerca (${slotLabel(last.startAt, last.endAt)}, ${last.footballType ? `calcio a ${last.footballType}, ` : ""}strutture: ${last.structures.map((n) => quoteUntrusted(n, PLACE_MAX)).join(", ") || "nessuna"}) si è chiusa senza disponibilità; se il giocatore vuole riprovare, proponi un altro orario con le stesse strutture.`);
     }
   }
   lines.push(...formatPlayerBookings(await playerBookingsContext(t.user.id, t.now)));
   const s = t.conv.scope;
   const noticeLine = await lastNoticeLine(t, []);
   if (noticeLine) lines.push(noticeLine);
-  if (s.draft) lines.push(`Bozza di ricerca: ${JSON.stringify(publicDraft(s.draft))}.`);
+  if (s.draft) lines.push(`Bozza di ricerca: ${JSON.stringify(markStructureText(publicDraft(s.draft)))}.`);
   if (s.draft?.alternatives === "asked") lines.push("Hai appena chiesto «Vuoi valutare anche queste alternative?»: il messaggio attuale può essere la risposta (sì → draft_search alternatives «all»; no → «none»; un elenco → structures), poi preview_search.");
   if (s.recap) lines.push("Conferma già mostrata e in attesa della risposta del giocatore.");
   return lines.join("\n");
@@ -272,7 +275,7 @@ async function phoneActionLines(t: TurnCtx): Promise<string[]> {
 async function gestoreBlock(t: TurnCtx): Promise<string> {
   const fs = await gestoreFields(t.user.structureIds);
   const checks = await pendingChecks(t.user.structureIds);
-  const lines = [t.user.name ? `Gestore: ${t.user.name}.` : "Gestore: il nome non è stato dato (non inventarne uno).", "Campi (usa questi identificativi negli strumenti):"];
+  const lines = [t.user.name ? `Gestore: ${cleanText(t.user.name, NAME_MAX)}.` : "Gestore: il nome non è stato dato (non inventarne uno).", "Campi (usa questi identificativi negli strumenti):"];
   for (const f of fs) lines.push(`- ${f.structureName} / ${f.name} (calcio a ${f.footballType}, ${f.environment}) id=${f.id}`);
   lines.push(...formatGestoreChecks(checks));
   lines.push(...formatGestoreBookings(await gestoreBookingsContext(t.user.structureIds, t.now)));

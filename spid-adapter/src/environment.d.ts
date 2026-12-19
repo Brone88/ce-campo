@@ -15,8 +15,10 @@ declare global {
       ENDPOINT_LOGIN: string;
       ENDPOINT_METADATA: string;
       ENDPOINT_LOGOUT: string;
-      SPID_VALIDATOR_URL: string;
-      SPID_TESTENV_URL: string;
+      // solo per i test: assenti in produzione
+      SPID_VALIDATOR_URL?: string;
+      SPID_TESTENV_URL?: string;
+      SPID_CIE_URL?: string;
       NODE_ENV: 'development' | 'production';
       PORT?: string;
       USE_HTTPS: string;

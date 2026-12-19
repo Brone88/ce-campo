@@ -1,14 +1,20 @@
 # Override per lo staging (NAS dietro il tunnel Cloudflare `ce-campo-staging`).
 # Nessuna porta pubblicata sull'host: il tunnel raggiunge api:3000 e spid-testenv2:8088 sulla rete Docker,
-# e sul NAS la 3000 e' gia' occupata da altri progetti.
+# e sul NAS la 3000 e' gia' occupata da altri progetti (le porte di sviluppo stanno solo in docker-compose.dev.yml).
 #
 #   docker compose -p ce-campo-staging -f docker-compose.yml -f docker-compose.staging.yml \
-#     --env-file server/.env --profile spid --profile tunnel up -d --no-build
+#     --env-file server/.env --profile spid --profile spid-test --profile tunnel up -d --no-build
 services:
-  api:
-    ports: !reset []
-  spid-testenv2:
-    ports: !reset []
+  postgres:
+    environment:
+      # Qui la password e' obbligatoria: senza --env-file o senza il valore, compose si ferma subito.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD mancante (--env-file server/.env)}
+  # L'IdP di test e' fidato solo in staging e in dev.
+  spid-express-app:
+    environment:
+      NODE_ENV: dev
+      NODE_TLS_REJECT_UNAUTHORIZED: "0"
+      SPID_TESTENV_URL:
   cloudflared:
     # Sul QNAP il DNS interno di Docker non risolve i record SRV di argotunnel.com ("server misbehaving"):
     # resolver esterni per l'esterno, i nomi dei container restano risolti dal DNS di Docker.

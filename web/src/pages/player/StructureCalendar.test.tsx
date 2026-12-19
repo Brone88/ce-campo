@@ -294,6 +294,18 @@ describe("Calendario del giocatore: orari", () => {
     await waitFor(() => expect(calls("/calendar").length).toBeGreaterThan(before));
   });
 
+  test.each([
+    [429, "too_many_searches", "Hai avviato molte ricerche in poco tempo. Aspetta un po' e riprova."],
+    [422, "start_too_far", "Puoi prenotare fino a 90 giorni prima. Scegli una data più vicina."],
+  ])("limiti alle ricerche (%i %s): toast «%s» (Trello #155)", async (status, error, message) => {
+    const base = handler;
+    handler = (url, init) => (url.endsWith("/api/searches") && init?.method === "POST" ? json(status, { error }) : base(url, init));
+    renderPage();
+    fireEvent.click(await chip(/20:00: disponibile/));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Vuoi prenotare?" })).getByRole("button", { name: "Prenota" }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
   test("disponibile: dialog «Vuoi prenotare?» e la ricerca parte con orario, formato e struttura", async () => {
     renderPage();
     fireEvent.click(await chip(/20:00: disponibile/));

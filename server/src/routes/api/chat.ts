@@ -3,25 +3,37 @@
  * Va montato dopo il middleware di sessione: `app.use("/api/chat", chatRouter)`.
  * Importare questo modulo registra anche l'agente sui canali testuali (Telegram/WhatsApp).
  */
-import express, { Router, type Request } from "express";
+import express, { Router, type Request, type RequestHandler } from "express";
 import { ChatPostBodySchema } from "@cecampo/shared";
 import type { ChatDraft, ChatMessage } from "@cecampo/shared";
 import { chatHistory, handleTurn, registerAgentChannels, resetChat, transcribeForUser } from "../../agent";
 import type { StoredMessage } from "../../agent/state";
 import { copy } from "../../agent/copy";
 import { newId, peekScope } from "../../agent/state";
+import { TranscriptionRefused, claimTranscription } from "../../agent/transcription";
 import { requireUser } from "../../http/auth";
 import { readMultipart } from "../../http/multipart";
+import { limiter } from "../../http/ratelimit";
 import { transcribeAudio } from "../../metering/providers/openai";
 
 registerAgentChannels();
+
+/** 60 richieste al minuto per utente su messaggi, cronologia e nuova chat (insieme). Si monta davanti a `chatRouter`, che risponde 401 a chi non ha sessione. */
+export function chatLimiter(enabled: boolean): RequestHandler {
+  const perUser = limiter(enabled, 60_000, 60, "rate_limited", { keyGenerator: (r) => r.user!.id });
+  return (req, res, next) => (req.user && /^\/(messages|history|reset)\/?$/i.test(req.path) ? perUser(req, res, next) : next());
+}
 
 export const chatRouter: Router = Router();
 chatRouter.use(express.json({ limit: "64kb" }));
 chatRouter.use(requireUser);
 
-/** ~2 minuti di audio compresso stanno ben sotto: oltre, e abuso (la durata non si misura lato server). */
-export const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
+/**
+ * La PWA registra coi valori del browser (128 kbit/s, fino a 192 su Safari): 2 minuti sono al massimo ~2,9 MB. La durata non si misura lato
+ * server (i contenitori di MediaRecorder non la dichiarano, e sarebbe un dato del client): un audio a basso bitrate può durare di più, lo
+ * limitano la quota di `transcription.ts` e il tetto di token.
+ */
+export const MAX_AUDIO_BYTES = 3 * 1024 * 1024;
 
 const toDto = (m: StoredMessage): ChatMessage => ({
   id: m.id,
@@ -104,6 +116,12 @@ chatRouter.post("/reset", async (req, res, next) => {
 
 /** multipart/form-data con un campo `audio` (webm/ogg/mp4/wav...). Restituisce la trascrizione, non la usa. */
 chatRouter.post("/transcribe", async (req, res, next) => {
+  // una alla volta, già prima di leggere il corpo
+  const release = claimTranscription(req.user!.id);
+  if (!release) {
+    res.status(429).json({ error: "transcription_in_progress" });
+    return;
+  }
   try {
     const mp = await readMultipart(req, MAX_AUDIO_BYTES);
     if (!mp.ok) {
@@ -143,6 +161,9 @@ chatRouter.post("/transcribe", async (req, res, next) => {
       },
     });
   } catch (e) {
-    next(e);
+    if (e instanceof TranscriptionRefused) res.status(429).json({ error: e.code });
+    else next(e);
+  } finally {
+    release();
   }
 });

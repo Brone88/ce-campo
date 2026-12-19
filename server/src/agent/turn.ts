@@ -178,6 +178,8 @@ export interface TurnCtx {
   authorized: Set<string>;
   /** L'ingresso del turno e' un testo scritto dall'utente (non un tocco, non un suggerimento): vale per la conferma parziale (Trello #103). */
   typed?: boolean;
+  /** Il testo scritto dall'utente che ha aperto questo turno col modello (assente per i tocchi): lo legge il cancello di `answer-gate.ts`. */
+  userText?: string;
   /** Widget accumulati per il messaggio dell'assistente. */
   widgets: ChatWidget[];
   /** Esiti da raccontare al modello al prossimo turno. */

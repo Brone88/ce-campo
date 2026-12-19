@@ -14,8 +14,8 @@ LABEL maintainer="https://developers.italia.it"
 
 WORKDIR /usr/src/app
 
-# openssl serve a entrypoint.sh, che genera il certificato dell'SP al primo avvio.
-RUN apk add --no-cache openssl
+# openssl serve a entrypoint.sh, che genera il certificato dell'SP al primo avvio; su-exec per lasciare root.
+RUN apk add --no-cache openssl su-exec
 
 COPY /package.json /usr/src/app/package.json
 COPY --from=builder /home/circleci/src /usr/src/app/src
@@ -46,9 +46,8 @@ ENV ENDPOINT_LOGIN="/login"
 ENV ENDPOINT_METADATA="/metadata"
 ENV ENDPOINT_LOGOUT="/logout"
 
-ENV SPID_VALIDATOR_URL="http://localhost:8080"
-ENV SPID_TESTENV_URL="https://spid-testenv2:8088"
-
+# Nessun default per SPID_TESTENV_URL, SPID_VALIDATOR_URL e SPID_CIE_URL (metadata CIE di preproduzione):
+# chi li imposta rende fidato un IdP di test, quindi valgono solo se espliciti (mai in produzione).
 
 ENV USE_HTTPS="false"
 #ENV USE_HTTPS="true"
@@ -74,6 +73,7 @@ ENV SERVICE_PROVIDER_TYPE="public"
 #ENV CONTACT_PERSON_BILLING_EMAIL_ADDRESS="email@fatturazione.it"
 #ENV CONTACT_PERSON_BILLING_TELEPHONE_NUMBER="telefono_fatture"
 
+# Parte come root solo per il volume dei certificati: entrypoint.sh poi esegue il comando come utente `node`.
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # Sviluppo con ricarica/debug: sovrascrivi il comando con `yarn dev` (nodemon --inspect).
 CMD ["node", "dist/example.js"]

@@ -565,6 +565,22 @@ export async function gestoreMoveRequestsContext(structureIds: string[], limit =
   }));
 }
 
+/** Messaggi di giocatori nel contesto del gestore: richieste di spostamento con un testo (ultime 48 ore o in attesa) e se ce n'è una in attesa. */
+export async function playerMoveNotes(structureIds: string[], now: Date): Promise<{ written: boolean; waiting: boolean }> {
+  if (structureIds.length === 0) return { written: false, waiting: false };
+  const rows = await db
+    .select({ note: changeRequests.note, status: changeRequests.status })
+    .from(changeRequests)
+    .where(
+      and(
+        inArray(changeRequests.structureId, structureIds),
+        eq(changeRequests.requestedBy, "player"),
+        or(eq(changeRequests.status, "pending"), gt(changeRequests.createdAt, new Date(now.getTime() - LAST_NOTICE_TTL_MS))),
+      ),
+    );
+  return { written: rows.some((r) => !!r.note?.trim()), waiting: rows.some((r) => r.status === "pending") };
+}
+
 /** La richiesta e' ancora in attesa (non risposta, non ritirata, non scaduta). */
 export async function moveRequestStillPending(requestId: string): Promise<boolean> {
   const [r] = await db.select({ status: changeRequests.status }).from(changeRequests).where(eq(changeRequests.id, requestId)).limit(1);

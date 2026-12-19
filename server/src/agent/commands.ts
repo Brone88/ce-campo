@@ -58,6 +58,7 @@ import { buildOpenSpec } from "./tools/delegation-spec";
 import { hasLiveConflict, keepLast, markNotice, newId, retireConflictActions, dropMoveRequestActions, type DraftState, type ProposalState, type RecapState } from "./state";
 import { activeStructureNotices } from "../domain/notes";
 import { operationOfCheck, type TurnCtx } from "./turn";
+import { PLACE_MAX, cleanText, quoteUntrusted } from "./untrusted";
 import { availabilityStatus, bookingCard, completeAccessWidgets, searchConfirmWidget, searchWidgets, structureItem, structurePickerWidget } from "./widgets";
 
 export const actorOf = (t: TurnCtx): Actor => ({ userId: t.user.id, role: t.user.role, channel: t.channel });
@@ -493,7 +494,7 @@ export async function requestAlternatives(t: TurnCtx, bookingRef: string): Promi
     if (!declined) return { status: "not_in_conflict", text: t.c.text.stale };
     closeBookingConflict(t, b.id);
     const names = await bookingSearchStructures(b.id);
-    note(t, `La prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}) è già annullata senza alternative: se risponde sì a riprovare, proponi una nuova ricerca a un altro orario con le stesse strutture${names.length ? ` (${names.join(", ")})` : ""}, alternatives «none».`);
+    note(t, `La prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}) è già annullata senza alternative: se risponde sì a riprovare, proponi una nuova ricerca a un altro orario con le stesse strutture${names.length ? ` (${names.map((n) => quoteUntrusted(n, PLACE_MAX)).join(", ")})` : ""}, alternatives «none».`);
     return { status: "none", text: t.c.text.bookingCancelledProposal };
   }
   if (r.status !== "ok") return { status: r.status, text: t.c.text.stale };
@@ -503,7 +504,7 @@ export async function requestAlternatives(t: TurnCtx, bookingRef: string): Promi
     if (d.status !== "declined" && d.status !== "already_declined") return { status: d.status, text: t.c.text.stale };
     const names = await bookingSearchStructures(b.id);
     closeBookingConflict(t, b.id);
-    note(t, `Nessuna alternativa con gli stessi vincoli per la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}): la prenotazione è stata annullata. Proponi una nuova ricerca a un altro orario con le stesse strutture${names.length ? ` (${names.join(", ")})` : ""}, alternatives «none».`);
+    note(t, `Nessuna alternativa con gli stessi vincoli per la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}): la prenotazione è stata annullata. Proponi una nuova ricerca a un altro orario con le stesse strutture${names.length ? ` (${names.map((n) => quoteUntrusted(n, PLACE_MAX)).join(", ")})` : ""}, alternatives «none».`);
     return { status: "none", text: t.c.text.bookingCancelledNoAlternatives };
   }
   for (const o of r.options) {
@@ -542,7 +543,7 @@ export async function declineAlt(t: TurnCtx, bookingRef: string): Promise<{ ok: 
   const names = await bookingSearchStructures(b.id);
   const nb = await playerBooking(t.user.id, b.id);
   if (nb) t.widgets.push(bookingCard(t, nb));
-  note(t, `Il giocatore non ha autorizzato nessuna alternativa: la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}) è stata annullata. Se risponde sì a riprovare, proponi una nuova ricerca a un altro orario con le stesse strutture${names.length ? ` (${names.join(", ")})` : ""}, alternatives «none».`);
+  note(t, `Il giocatore non ha autorizzato nessuna alternativa: la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}) è stata annullata. Se risponde sì a riprovare, proponi una nuova ricerca a un altro orario con le stesse strutture${names.length ? ` (${names.map((n) => quoteUntrusted(n, PLACE_MAX)).join(", ")})` : ""}, alternatives «none».`);
   return { ok: true, text: t.c.text.bookingCancelledProposal };
 }
 
@@ -1570,7 +1571,7 @@ export async function sendNote(t: TurnCtx, proposalId: string): Promise<{ ok: bo
   delete t.conv.scope.proposals[proposalId];
   dropConsumed(t, `note:${proposalId}`);
   await attachGestoreOp(t, {});
-  note(t, `Il gestore ha inviato un avviso al giocatore sulla prenotazione ${b.code}: «${p.text}». La prenotazione resta valida.`);
+  note(t, `Il gestore ha inviato un avviso al giocatore sulla prenotazione ${b.code}: «${cleanText(p.text)}». La prenotazione resta valida.`);
   return { ok: true, text: t.c.text.noteSent };
 }
 
@@ -1606,7 +1607,7 @@ async function publishNotice(t: TurnCtx, p: Extract<ProposalState, { kind: "noti
   }
   spent();
   await attachGestoreOp(t, {});
-  note(t, `Il gestore ha pubblicato un avviso attivo${p.startsAt && p.endsAt ? ` per ${periodPhrase(new Date(p.startsAt), new Date(p.endsAt))}` : ""}${p.fieldId ? " su un campo" : " sulla struttura"}: «${p.text}». ${p.startsAt && p.endsAt ? "Sparisce da solo alla fine del periodo." : "Resta visibile finché non lo rimuove."}`);
+  note(t, `Il gestore ha pubblicato un avviso attivo${p.startsAt && p.endsAt ? ` per ${periodPhrase(new Date(p.startsAt), new Date(p.endsAt))}` : ""}${p.fieldId ? " su un campo" : " sulla struttura"}: «${cleanText(p.text)}». ${p.startsAt && p.endsAt ? "Sparisce da solo alla fine del periodo." : "Resta visibile finché non lo rimuove."}`);
   return { ok: true, text: p.startsAt && p.endsAt ? t.c.text.noticePublishedUntil(`${dayLabel(new Date(p.endsAt)).toLowerCase()} alle ${hhmm(new Date(p.endsAt))}`) : t.c.text.noticePublished };
 }
 

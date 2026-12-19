@@ -21,10 +21,10 @@ import { ensureOperationFor, operationOfCall } from "../../channels/call-ops";
 import { normalizePhone } from "../../channels/phone";
 import { bearerMatches } from "../../channels/secrets";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
-import { CONFIRM_GRACE_MS, extendHangupGrace, HANGUP_GRACE_MS, maxCallMs, scheduleHangup } from "../../channels/voice-hangup";
+import { CONFIRM_GRACE_MS, extendHangupGrace, HANGUP_GRACE_MS, INBOUND_MAX_CALL_MS, maxCallMs, scheduleHangup } from "../../channels/voice-hangup";
 import { flagOf } from "../../channels/voice-overwrite";
 import { identifyGestoreCaller } from "../../channels/voice-identity";
-import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, setVoiceContext, storeCallResult, updateCallResult } from "../../channels/voice-context";
+import { clearActiveCall, getCallToken, getVoiceContext, isCallOver, markActiveCall, setVoiceContext, storeCallResult, updateCallResult } from "../../channels/voice-context";
 import { maintenanceCopy, planCopy } from "../../agent/copy";
 import { gestoreServiceExpired } from "../../domain/plans";
 import { domainCommands } from "../../domain/commands";
@@ -191,6 +191,8 @@ export async function onAnswered(p: CallPayload): Promise<void> {
   const ctx = await getVoiceContext(callId);
   const outboxId = outboxIdOfCall(p) ?? ctx?.outboxId;
   await setVoiceContext(callId, { answeredAt: new Date().toISOString(), direction: outboxId ? "outgoing" : "incoming" });
+  // in ingresso la durata massima vale per ogni motore, testo fisso compreso
+  if (!outboxId) await scheduleHangup(callId, "max_duration", INBOUND_MAX_CALL_MS, ctx?.peerPhone);
   if (!outboxId && (ctx?.maintenance || ctx?.expired)) {
     // manutenzione dei gestori: testo fisso, poi `call.speak.ended` chiude. Se il comando fallisce si chiude subito
     const op: OperationContext = ctx.operationId && ctx.operationType ? { operationId: ctx.operationId, type: ctx.operationType as OperationContext["type"] } : await ensureOperationFor({ channel: "voice", actorRole: "gestore" });
@@ -413,6 +415,7 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   if (!token) return res.sendStatus(400);
   const call = await getCallToken(token);
   if (!call) return res.status(404).json({ ok: false, error: "CALL_NOT_FOUND" });
+  if (isCallOver(await getVoiceContext(call.callControlId))) return res.status(409).json({ ok: false, error: "CALL_ENDED" });
   let input: Record<string, unknown>;
   try {
     input = JSON.parse((req.body as Buffer).toString("utf8")) ?? {};

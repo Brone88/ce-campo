@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { APP_MODES, type AppConfig, type ProviderFlags } from "@cecampo/shared";
 import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
 
 /** Brand fallback values live in config, not in code (docs/00 D9). */
 const BRAND_DEFAULTS = JSON.parse(
@@ -150,6 +151,9 @@ export const EnvSchema = z.object({
   SPID_BACKEND_URL: str(),
   SPID_COMPLETE_URL: str(),
   SPID_IDP_ENTITY_ID: str(),
+  // IdP di test e validatore: li legge l'adapter SPID, qui servono solo a rifiutarli in production
+  SPID_TESTENV_URL: str(),
+  SPID_VALIDATOR_URL: str(),
   GOOGLE_OAUTH_CLIENT_ID: str(),
   GOOGLE_OAUTH_CLIENT_SECRET: str(),
 
@@ -231,6 +235,23 @@ function httpOrigin(v: string): string | undefined {
   }
 }
 
+/**
+ * TRUST_PROXY ammesso in production: numero di hop (1-9) oppure elenco di subnet (IP, CIDR o i nomi di Express).
+ * Con `true`, o una subnet che copre tutto, chiunque sceglierebbe il proprio IP; con `false` i limiti per IP
+ * vedrebbero solo quello del proxy.
+ */
+function validTrustProxy(v: string): boolean {
+  if (/^\d+$/.test(v)) return /^[1-9]$/.test(v);
+  return v.split(",").every((part) => {
+    const s = part.trim();
+    if (["loopback", "linklocal", "uniquelocal"].includes(s)) return true;
+    const [ip, prefix, ...rest] = s.split("/");
+    const family = isIP(ip!);
+    if (!family || rest.length > 0) return false;
+    return prefix === undefined || (/^\d{1,3}$/.test(prefix) && Number(prefix) >= 1 && Number(prefix) <= (family === 4 ? 32 : 128));
+  });
+}
+
 /** Origini consentite dal CORS: l'origine di WEB_BASE_URL piu' CORS_ORIGINS (gia' normalizzate), senza doppioni. */
 export function corsAllowList(e: Pick<Env, "WEB_BASE_URL" | "CORS_ORIGINS">): string[] {
   const extra = e.CORS_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean);
@@ -275,6 +296,13 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     if (Buffer.byteLength(raw.SESSION_SECRET, "utf8") < 32) errors.push("SESSION_SECRET deve avere almeno 32 byte in production");
     if (!raw.SPID_IDP_ENTITY_ID || raw.SPID_IDP_ENTITY_ID === SPID_TEST_IDP_ENTITY_ID)
       errors.push(`SPID_IDP_ENTITY_ID deve indicare un IdP reale in production (non ${SPID_TEST_IDP_ENTITY_ID}, ne' vuoto)`);
+    // Con una di queste l'adapter considera fidato un IdP dove chiunque sceglie la propria identita'.
+    for (const name of ["SPID_TESTENV_URL", "SPID_VALIDATOR_URL"] as const) if (raw[name]) errors.push(`${name} non deve essere impostata in production`);
+    if (!validTrustProxy(raw.TRUST_PROXY)) errors.push("TRUST_PROXY deve essere il numero di proxy davanti all'api (1-9) o un elenco di subnet in production");
+    if (raw.ADMIN_PASSWORD.length < 16) errors.push("ADMIN_PASSWORD deve avere almeno 16 caratteri in production");
+    for (const name of ["TELNYX_TOOLS_SECRET", "SPID_INTERNAL_SECRET", "SPID_IDENTITY_SECRET", "TELEGRAM_WEBHOOK_SECRET"] as const)
+      if ((raw[name]?.length ?? 24) < 24) errors.push(`${name} deve avere almeno 24 caratteri in production`);
+    if (raw.COOKIE_SAMESITE === "none") errors.push("COOKIE_SAMESITE non puo' essere none in production");
     if (errors.length > 0) throw new Error(`Configurazione non valida per APP_MODE=production: ${errors.join("; ")}`);
   }
   return raw;

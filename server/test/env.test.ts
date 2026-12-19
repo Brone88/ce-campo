@@ -37,6 +37,11 @@ const production = {
   PUBLIC_BASE_URL: "https://api.example.com",
   WEB_BASE_URL: "https://app.example.com",
   SPID_IDP_ENTITY_ID: "https://idp.example.com",
+  TRUST_PROXY: "1",
+  ADMIN_PASSWORD: "p".repeat(16),
+  TELNYX_TOOLS_SECRET: "t".repeat(24),
+  SPID_INTERNAL_SECRET: "s".repeat(24),
+  SPID_IDENTITY_SECRET: "i".repeat(24),
 };
 
 const without = (src: Record<string, string>, ...keys: string[]) => Object.fromEntries(Object.entries(src).filter(([k]) => !keys.includes(k)));
@@ -179,5 +184,35 @@ describe("env parsing in production", () => {
     expect(() => parseEnv(implicit)).toThrow(/SPID_IDP_ENTITY_ID/);
     // in staging l'IdP di test e' il default
     expect(() => parseEnv({ ...implicit, APP_MODE: "staging" })).not.toThrow();
+  });
+
+  it("rejects the SPID test environment and validator URLs", () => {
+    for (const name of ["SPID_TESTENV_URL", "SPID_VALIDATOR_URL"]) {
+      expect(() => parseEnv({ ...production, [name]: "https://idp.test" })).toThrow(new RegExp(name));
+      expect(() => parseEnv({ ...production, [name]: "" })).not.toThrow();
+      expect(() => parseEnv({ ...production, APP_MODE: "staging", [name]: "https://idp.test" })).not.toThrow();
+    }
+  });
+
+  it("accepts only a hop count or a subnet list as TRUST_PROXY", () => {
+    for (const bad of [undefined, "", "false", "true", "TRUE", "0", "99", "1.5", "0.0.0.0/0", "::/0", "10.0.0.0/33", "10.0.0.0/", "proxy", "10.0.0.1,"])
+      expect(() => parseEnv({ ...production, TRUST_PROXY: bad }), String(bad)).toThrow(/TRUST_PROXY/);
+    for (const ok of ["1", "2", "loopback", "10.0.0.1", "172.16.0.0/12, fd00::/8"]) expect(parseEnv({ ...production, TRUST_PROXY: ok }).TRUST_PROXY).toBe(ok);
+    expect(() => parseEnv({ ...production, APP_MODE: "staging", TRUST_PROXY: "true" })).not.toThrow();
+  });
+
+  it("rejects short secrets and COOKIE_SAMESITE=none, naming the variable and never its value", () => {
+    const bad = { ADMIN_PASSWORD: "valore-corto-15", TELNYX_TOOLS_SECRET: "valore-corto-di-23-char", SPID_INTERNAL_SECRET: "altro-corto-di-23-chars", SPID_IDENTITY_SECRET: "identita-corta", TELEGRAM_WEBHOOK_SECRET: "telegram-corto", COOKIE_SAMESITE: "none" };
+    let message = "";
+    try {
+      parseEnv({ ...production, ...bad });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    for (const [name, value] of Object.entries(bad)) {
+      expect(message).toContain(name);
+      if (name !== "COOKIE_SAMESITE") expect(message).not.toContain(value);
+    }
+    expect(() => parseEnv({ ...production, ...bad, APP_MODE: "staging" })).not.toThrow();
   });
 });

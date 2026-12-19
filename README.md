@@ -24,7 +24,7 @@ Dopo una modifica a `server/.env` il container va ricreato, perché `restart` no
 Il FE sta su Cloudflare Pages (`app.<dominio>`), l'API dietro un tunnel Cloudflare (`api.<dominio>`):
 
 ```bash
-docker compose --env-file server/.env --profile tunnel up -d --build   # aggiungere --profile spid per SPID testenv
+docker compose --env-file server/.env --profile tunnel up -d --build   # staging con SPID di test: vedi docs/04 (profili spid e spid-test, override di staging)
 ```
 
 Gli esempi di configurazione sono `server/.env.staging.example` e `server/.env.production.example`. Setup di Cloudflare, webhook da registrare, reset del database e checklist prima dell'incontro col gestore: `docs/04-architettura-ambienti.md`. Il profilo `web` (Caddy) serve PWA e API sulla stessa origine ed è facoltativo.

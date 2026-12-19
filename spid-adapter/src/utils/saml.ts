@@ -327,10 +327,8 @@ export const getSamlOptions: MultiSamlConfig["getSamlOptions"] = (
     // Get authnContext (SPID level) and forceAuthn from request payload
     const maybeAuthOptions = getAuthSalmOptions(req, decodedResponse);
     if (isNone(maybeAuthOptions)) {
-      logger.debug(
-        "SPID cannot find authnContext in response %s",
-        decodedResponse
-      );
+      // never log the response: it contains the user's fiscal code
+      logger.debug("SPID cannot find authnContext in response");
     }
     const authOptions = maybeAuthOptions.getOrElse({});
     const options = {

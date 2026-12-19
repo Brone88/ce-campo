@@ -52,6 +52,13 @@ export const newIdempotencyKey = (): string =>
 
 export const errorCode = (e: unknown): string | undefined => (e instanceof ApiError ? e.code : undefined);
 export const errorBody = <T extends object>(e: unknown): T | undefined => (e instanceof ApiError && e.body && typeof e.body === "object" ? (e.body as T) : undefined);
+/** Il campo che il server ha rifiutato per i caratteri del nome (400 `invalid_request` con la segnalazione `invalid_name`), se c'è. */
+export const invalidNameField = (e: unknown): string | undefined => {
+  const issues = errorBody<{ issues?: unknown }>(e)?.issues;
+  if (!Array.isArray(issues)) return undefined;
+  const hit = issues.find((i): i is { path: string; message: string } => !!i && typeof i === "object" && (i as { message?: unknown }).message === "invalid_name" && typeof (i as { path?: unknown }).path === "string");
+  return hit?.path;
+};
 
 /** URL assoluto di un percorso del server (per i link di navigazione, non per fetch): base da VITE_API_BASE_URL, vuoto = stessa origine. */
 export const apiUrl = (path: string): string => `${base}${path}`;

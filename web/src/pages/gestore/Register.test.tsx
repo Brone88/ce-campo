@@ -169,8 +169,9 @@ describe("errori di registrazione", () => {
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(screen.getByText("Continua con la verifica OTP"));
   };
-  const submitNew = async () => {
+  const submitNew = async (username?: string) => {
     renderRoutes("/gestore/registrazione");
+    if (username !== undefined) fireEvent.change(await screen.findByLabelText("Username (facoltativo)"), { target: { value: username } });
     fireEvent.change(await screen.findByLabelText("Nome della struttura"), { target: { value: "Circolo Nuovo" } });
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "g@example.com" } });
     fireEvent.change(screen.getByRole("combobox", { name: "Indirizzo" }), { target: { value: "Via Roma" } });
@@ -209,6 +210,33 @@ describe("errori di registrazione", () => {
     expect(boxOf("Password")).not.toContainElement(alert);
     fireEvent.change(screen.getByLabelText("Civico"), { target: { value: "9" } });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("username con caratteri non ammessi: errore sotto lo username, niente invio; sparisce correggendo (Trello #155)", async () => {
+    stubFetchError(400, "invalid_body");
+    await submitNew("Mario <script>");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Ci sono caratteri non ammessi. Usa lettere, numeri, spazi, apostrofi, trattini e punti.");
+    expect(boxOf("Username (facoltativo)")).toContainElement(alert);
+    expect(boxOf("Password")).not.toContainElement(alert);
+    expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("/api/gestore/register"))).toBe(false);
+    fireEvent.change(screen.getByLabelText("Username (facoltativo)"), { target: { value: "Mario" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("username rifiutato dal server (invalid_name): errore sotto lo username", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = String(input);
+        if (u.includes("/api/gestore/register")) return new Response(JSON.stringify({ error: "invalid_request", issues: [{ path: "name", message: "invalid_name" }] }), { status: 400 });
+        if (u.includes("/api/geo/suggest")) return new Response(JSON.stringify({ results: [pick] }), { status: 200 });
+        return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+      }),
+    );
+    await submitNew("Mario");
+    const alert = await screen.findByRole("alert");
+    expect(boxOf("Username (facoltativo)")).toContainElement(alert);
   });
 
   test("errore generico 400: sulla password; sparisce modificandola", async () => {

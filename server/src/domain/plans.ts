@@ -102,6 +102,29 @@ export async function tokensUsedToday(userId: string, now = new Date()): Promise
   return Number(r?.total ?? 0);
 }
 
+/**
+ * Tetto di sicurezza (ogni piano, gestori compresi): token OpenAI delle ultime 24 ore. Conta chi ha scritto (la sessione), non il titolare
+ * dell'operazione: la risposta di un gestore a una verifica finisce sull'operazione di quella verifica.
+ */
+export async function tokenCeilingReached(userId: string, now = new Date(), conn: Pick<Tx, "select"> = db): Promise<boolean> {
+  const { usageEvents, operations, agentSessions } = schema;
+  const [r] = await conn
+    .select({ total: sql<number>`coalesce(sum(${usageEvents.quantity}), 0)::float8` })
+    .from(usageEvents)
+    .innerJoin(agentSessions, eq(agentSessions.id, usageEvents.sessionId))
+    .innerJoin(operations, eq(operations.id, usageEvents.operationId))
+    .where(
+      and(
+        eq(agentSessions.userId, userId),
+        sql`${operations.type} <> 'session_review'`,
+        eq(usageEvents.provider, "openai"),
+        eq(usageEvents.unit, "token"),
+        gte(usageEvents.occurredAt, new Date(now.getTime() - DAY_MS)),
+      ),
+    );
+  return Number(r?.total ?? 0) >= domainConfig.agentTokensPerDay;
+}
+
 /** Il giocatore ha esaurito il tetto giornaliero del piano gratuito? Altri piani: mai. */
 export async function dailyCapReached(userId: string, now = new Date()): Promise<boolean> {
   const [u] = await db.select({ plan: users.playerPlan }).from(users).where(eq(users.id, userId));

@@ -4,6 +4,8 @@
  */
 import { randomInt } from "node:crypto";
 import { beforeEach, vi } from "vitest";
+import { sendLimits } from "../../src/channels/verify/send-limits";
+import { searchLimits } from "../../src/domain/search-limits";
 import { assistantStartFailures, transferFailures, detailRecords, voiceTranscripts, fakeGeocode, fakeReverseGeocode, fakeId, fakeTelegramRef, resetSent, sent, takeFailure } from "../fakes/providers";
 
 vi.mock("../../src/metering/providers/resend", () => ({
@@ -123,5 +125,15 @@ vi.mock("../../src/metering/providers/telnyx-verify", () => ({
     return [...sent.verifications].reverse().find((v) => v.phone === phone)?.code === code;
   },
 }));
+
+// le date fisse dei test stanno nel 2037: l'anticipo massimo (90 giorni) lo provano solo i test dedicati, che lo rimettono
+searchLimits.horizonDays = 20_000;
+// il database di test tiene gli invii di tutti i file e delle esecuzioni precedenti: il tetto globale lo prova solo auth-hardening
+sendLimits.phoneGlobalDailyMax = 1_000_000;
+sendLimits.phoneNumberDailyMax = 1_000_000;
+
+// Un segreto TOTP per file: i file girano in parallelo sullo stesso database e ogni codice admin vale una volta sola.
+// `env` si legge all'import del codice sotto test, dopo questo file.
+process.env.ADMIN_TOTP_SECRET = Array.from({ length: 32 }, () => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[randomInt(32)]).join("");
 
 beforeEach(() => resetSent());

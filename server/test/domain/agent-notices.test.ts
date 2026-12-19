@@ -197,8 +197,8 @@ describe.skipIf(!hasDb)("avvisi attivi: strumenti dell'agente", () => {
     const out = toolOutput(fake) as { options: Array<{ structure_id: string; notices: Array<{ text: string; field: string | null }> }> };
     const opt = out.options.find((o) => o.structure_id === s.id)!;
     expect(opt.notices).toEqual([
-      { text: "Parcheggio chiuso", field: null, period: null },
-      { text: "Luci spente", field: f1.name, period: null },
+      { text: "⟦Parcheggio chiuso⟧", field: null, period: null },
+      { text: "⟦Luci spente⟧", field: `⟦${f1.name}⟧`, period: null },
     ]);
   });
 
@@ -218,10 +218,10 @@ describe.skipIf(!hasDb)("avvisi attivi: strumenti dell'agente", () => {
     const fake = fakeOpenAI([() => ({ calls: [{ name: "booking_details", args: { booking: b.code } }] }), () => ({ text: "ok" })]);
     await say(p.id, "dettagli", "player");
     const out = toolOutput(fake) as { notes: Array<{ text: string }>; structure_notices: Array<{ text: string; field: string | null }> };
-    expect(out.notes.map((n) => n.text)).toEqual(["Spogliatoi chiusi"]);
+    expect(out.notes.map((n) => n.text)).toEqual(["⟦Spogliatoi chiusi⟧"]);
     expect(out.structure_notices).toEqual([
-      { text: "Parcheggio chiuso", field: null, period: null },
-      { text: "Docce fredde", field: f.name, period: null },
+      { text: "⟦Parcheggio chiuso⟧", field: null, period: null },
+      { text: "⟦Docce fredde⟧", field: `⟦${f.name}⟧`, period: null },
     ]);
 
     await db.update(schema.bookings).set({ startAt: new Date(Date.now() - 4 * 3600_000), endAt: new Date(Date.now() - 2 * 3600_000) }).where(eq(schema.bookings.id, b.id));

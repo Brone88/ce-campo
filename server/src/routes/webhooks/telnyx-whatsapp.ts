@@ -7,7 +7,7 @@ import express, { Router } from "express";
 import { eq } from "drizzle-orm";
 import { brand } from "../../config/env";
 import { db, schema } from "../../db/client";
-import { claimEvent } from "../../channels/events";
+import { claimEvent, claimUnlinkedReply } from "../../channels/events";
 import { onInboundText } from "../../channels/inbound";
 import { completeWhatsAppLink, findUserByWhatsApp, normalizeWhatsAppCode, pendingWhatsAppCodeOwner } from "../../channels/linking";
 import { touchWaInbound } from "../../channels/wa-window";
@@ -259,11 +259,12 @@ async function processMessage(message: WaMessage): Promise<void> {
       // piano senza WhatsApp (Trello #115): il numero non si collega
       const owner = await pendingWhatsAppCodeOwner(text);
       if (owner && (await whatsappExcluded(owner))) {
-        await sendWhatsAppText(from, planCopy().waLinkExcluded);
+        if (await claimUnlinkedReply(from, "code")) await sendWhatsAppText(from, planCopy().waLinkExcluded);
         return { ok: false as const, reason: "invalid" as const };
       }
       const r = await completeWhatsAppLink(text, from);
-      await sendWhatsAppText(from, (LINK_REPLY[r.ok ? "ok" : r.reason === "invalid_or_expired" ? "invalid" : r.reason] ?? LINK_REPLY.invalid!)());
+      // il collegamento riuscito si conferma sempre; gli altri esiti solo entro il limite per mittente (Trello #155)
+      if ((r.ok && !r.idempotent) || (await claimUnlinkedReply(from, "code"))) await sendWhatsAppText(from, (LINK_REPLY[r.ok ? "ok" : r.reason === "invalid_or_expired" ? "invalid" : r.reason] ?? LINK_REPLY.invalid!)());
       return r;
     }, (r) => r.ok);
     // il codice e' un messaggio ricevuto: a collegamento riuscito il link esiste e la finestra si apre
@@ -276,7 +277,9 @@ async function processMessage(message: WaMessage): Promise<void> {
   if (!userId) {
     if (text || buttonId) {
       // mittente sconosciuto = giocatore (Trello #130): in manutenzione del giocatore il testo fisso al posto dell'invito a collegarsi
-      if (isMaintenance("player")) {
+      const maintenance = isMaintenance("player");
+      if (!(await claimUnlinkedReply(from, maintenance ? "maintenance" : "greeting"))) return;
+      if (maintenance) {
         await sendWhatsAppText(from, maintenanceCopy().chat.player);
         return;
       }

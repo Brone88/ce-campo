@@ -194,6 +194,7 @@ describe("giocatore: annullare la prenotazione prima dell'inizio (Trello #79 S3)
     [409, "in_progress", "Sto già cercando un altro campo."],
     [422, "no_eligible_fields", "Non trovo altri campi per quell'orario."],
     [409, "active_search_exists", "Hai già una ricerca in corso."],
+    [429, "too_many_searches", "Hai avviato molte ricerche in poco tempo. Aspetta un po' e riprova."],
   ])("«Cerca un altro campo» rifiutato (%i %s): toast «%s»", async (status, error, message) => {
     show(
       { ...future, status: "CANCELLED", cancellation: { by: "gestore", reason: "structure", structureReason: { code: "closure", details: null, fromClosure: true } }, retrySearchAvailable: true },

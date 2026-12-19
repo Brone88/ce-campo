@@ -36,15 +36,20 @@ export function totp(secretBase32: string, atMs = Date.now(), digits = 6, stepSe
   return hotp(base32Decode(secretBase32), Math.floor(atMs / 1000 / stepSeconds), digits);
 }
 
-/** Accetta il passo corrente e quelli adiacenti (±`window`) per la deriva dell'orologio. Confronto a tempo costante. */
-export function verifyTotp(secretBase32: string, code: string, atMs = Date.now(), window = 1, digits = 6, stepSeconds = 30): boolean {
-  if (!new RegExp(`^\\d{${digits}}$`).test(code)) return false;
+/**
+ * Passo a cui corrisponde il codice, fra il corrente e gli adiacenti (±`window`) per la deriva dell'orologio; null se
+ * nessuno. Confronto a tempo costante. Chi accetta il codice deve rifiutare i passi gia' usati (RFC 6238 §5.2).
+ */
+export function matchTotpStep(secretBase32: string, code: string, atMs = Date.now(), window = 1, digits = 6, stepSeconds = 30): number | null {
+  if (!new RegExp(`^\\d{${digits}}$`).test(code)) return null;
   const key = base32Decode(secretBase32);
   const counter = Math.floor(atMs / 1000 / stepSeconds);
-  let ok = false;
+  let step: number | null = null;
   for (let w = -window; w <= window; w++) {
     const expected = Buffer.from(hotp(key, counter + w, digits));
-    if (timingSafeEqual(expected, Buffer.from(code))) ok = true;
+    if (timingSafeEqual(expected, Buffer.from(code))) step = counter + w;
   }
-  return ok;
+  return step;
 }
+
+export const verifyTotp = (...args: Parameters<typeof matchTotpStep>): boolean => matchTotpStep(...args) !== null;

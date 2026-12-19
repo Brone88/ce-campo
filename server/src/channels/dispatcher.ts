@@ -66,6 +66,11 @@ export const PHONE_NOTICE_MIN_DELAY_MS = 120_000;
 /** Rinvio quando il gestore e' gia' in chiamata con noi. */
 export const ACTIVE_CALL_DEFER_MS = 60_000;
 export const MAX_BUSY_DEFERRALS = 15;
+/**
+ * Attese massime di `processRow` su cio' che non e' l'invio stesso (push al giocatore; coda della chat del gestore, ferma durante un turno
+ * lungo): il ciclo e' uno solo e sequenziale, oltre questo tempo il lavoro prosegue da solo e si passa alla riga dopo (Trello #155).
+ */
+export const dispatchWaits = { pushMs: 5_000, chatMs: 10_000 };
 /** Codici Telnyx (confrontati come stringa) che significano "troppe chiamate", non un guasto. */
 export const TELNYX_BUSY_CODES: ReadonlySet<string> = new Set(["90042"]);
 
@@ -139,6 +144,21 @@ export function playerPushUrl(kind: PlayerKind, row: { bookingId?: string | null
   }
   const bookingId = id(row.bookingId) ?? id(payload.bookingId);
   return bookingId ? `/storico/${bookingId}` : "/storico";
+}
+
+/** Attende `job` al massimo `ms`; non lancia mai (l'errore, anche tardivo, finisce nel log). */
+async function waitAtMost(job: Promise<unknown>, ms: number, label: string): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    job.catch((e) => console.error(`[dispatcher] ${label} failed:`, (e as Error).message)),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        console.warn(`[dispatcher] ${label}: still running after ${ms} ms, moving on`);
+        resolve();
+      }, ms);
+    }),
+  ]);
+  clearTimeout(timer);
 }
 
 /** Scritture di avvisi in cronologia ancora in corso (non attese da `processRow`: un turno lungo non ferma il lotto). */
@@ -652,9 +672,8 @@ export async function processRow(row: OutboxRow): Promise<void> {
         if (userId && row.attempts <= 1) {
           if (PLAYER_KINDS.has(kind)) {
             const r = renderNotification(kind, renderPayload(row), brand);
-            await sendPush(userId, { title: r.title, body: pushBodyOf(kind, r, renderPayload(row)), url: playerPushUrl(kind as PlayerKind, row, renderPayload(row)), tag: kind }).catch((e) =>
-              console.error("[dispatcher] push failed:", (e as Error).message),
-            );
+            const push = sendPush(userId, { title: r.title, body: pushBodyOf(kind, r, renderPayload(row)), url: playerPushUrl(kind as PlayerKind, row, renderPayload(row)), tag: kind });
+            await waitAtMost(push, dispatchWaits.pushMs, "push");
           }
           // lo stesso avviso entra nella cronologia della PWA (Trello #60; S4: anche del gestore): senza attendere, e senza inviare nulla
           // (una riga trattenuta per la push l'ha gia' registrata quando e' stata trattenuta: non si ripete al rilascio)
@@ -671,10 +690,10 @@ export async function processRow(row: OutboxRow): Promise<void> {
     // per il gestore si attende: la registrazione vede la conferma armata prima che il disarmo qui sotto la tolga
     await notifyCheckProgress(row);
     const delivered = outcome.status === "sent" ? recordDelivered(row, kind, userId, chosen, ctx, outcome.offerDelivered) : undefined;
-    if (delivered && !PLAYER_KINDS.has(kind)) await delivered;
     // un avviso al gestore su WhatsApp/Telegram: una conferma di annullamento armata prima non vale più
-    if (!PLAYER_KINDS.has(kind) && (chosen.channel === "whatsapp" || chosen.channel === "telegram")) {
-      await disarmGestoreConfirmation(chosen.channel, chosen.address).catch((e) => console.error("[dispatcher] disarm failed:", (e as Error).message));
+    const { channel, address } = chosen;
+    if (!PLAYER_KINDS.has(kind) && (channel === "whatsapp" || channel === "telegram")) {
+      await waitAtMost(Promise.resolve(delivered).then(() => disarmGestoreConfirmation(channel, address)), dispatchWaits.chatMs, "disarm");
     }
   } catch (e) {
     const err = e as Error;

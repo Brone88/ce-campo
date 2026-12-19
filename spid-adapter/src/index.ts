@@ -46,7 +46,9 @@ import { getMetadataTamperer } from "./utils/saml";
 
 // assertion consumer service express handler
 export type AssertionConsumerServiceT = (
-  userPayload: unknown
+  userPayload: unknown,
+  // RelayState echoed by the IdP, untrusted: the backend compares it with the session that started the login
+  relayState?: string
 ) => Promise<
   // tslint:disable-next-line: max-union-size
   | IResponseErrorInternal
@@ -135,7 +137,11 @@ const withSpidAuthMiddleware = (
         );
         return res.redirect(clientLoginRedirectionUrl);
       }
-      const response = await acs(user);
+      const relayState = req.body && req.body.RelayState;
+      const response = await acs(
+        user,
+        typeof relayState === "string" ? relayState : undefined
+      );
       response.apply(res);
     })(req, res, next);
   };

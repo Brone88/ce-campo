@@ -12,7 +12,7 @@ import { limiter } from "../../http/ratelimit";
 import type { AppOptions } from "../../http/options";
 import { authRouter } from "./auth";
 import { changesRouter } from "./changes";
-import { chatRouter } from "./chat";
+import { chatLimiter, chatRouter } from "./chat";
 import { fieldPhotosRouter } from "./field-photos";
 import { geoRouter } from "./geo";
 import { conflictHandler, gestoreRouter } from "./gestore";
@@ -59,7 +59,7 @@ export function mountApi(app: Express, opts: AppOptions): Router {
   api.post("/bookings/:id/conflict", conflictHandler);
   api.use(playerRouter());
   api.use(changesRouter());
-  api.use("/chat", chatRouter); // task 4 (PWA chat + transcription)
+  api.use("/chat", chatLimiter(opts.rateLimit), chatRouter); // task 4 (PWA chat + transcription)
 
   app.use("/api", api);
   return api;

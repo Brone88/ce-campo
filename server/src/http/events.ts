@@ -13,12 +13,22 @@ export const HEARTBEAT_MS = 25_000;
 /** Per quanto tempo una dichiarazione «visibile» vale senza essere rinnovata. */
 export const VISIBLE_TTL_MS = 45_000;
 
+/** Connessioni aperte per utente: oltre, se ne chiude una (`evict`). */
+export const MAX_CONNECTIONS_PER_USER = 8;
+/**
+ * Attesa prima di riconnettersi per la scheda chiusa dal limite: EventSource torna da solo, e con i 3 s normali nove schede vere si
+ * caccerebbero a vicenda senza fine. Alla riapertura vale di nuovo il `retry` normale.
+ */
+export const EVICTED_RETRY_MS = 120_000;
+
 interface Conn {
   res: Response;
   /** UUID della scheda (facoltativo). */
   tab: string | undefined;
   /** Epoch ms fino a cui la scheda conta come visibile; 0 = non visibile. */
   visibleUntil: number;
+  /** Chiude la connessione dal lato del server. */
+  evict: () => void;
 }
 const connections = new Map<string, Set<Conn>>();
 
@@ -74,6 +84,15 @@ export function deliversTo(user: SessionUser, e: RealtimeEvent): boolean {
   }
 }
 
+/** Fa posto a una connessione nuova: esce la piu' vecchia fra quelle non visibili, cosi' la presenza resta giusta; tutte visibili, la piu' vecchia. */
+function makeRoom(set: Set<Conn>): void {
+  while (set.size >= MAX_CONNECTIONS_PER_USER) {
+    const now = clock();
+    const oldest = [...set];
+    (oldest.find((c) => c.visibleUntil <= now) ?? oldest[0]!).evict();
+  }
+}
+
 export function eventsHandler(opts: { heartbeatMs?: number } = {}): RequestHandler {
   return (req: Request, res: Response) => {
     const user = req.user;
@@ -88,10 +107,21 @@ export function eventsHandler(opts: { heartbeatMs?: number } = {}): RequestHandl
     res.flushHeaders();
     res.write(`retry: 3000\n: connected\n\n`);
 
-    let set = connections.get(user.id);
-    if (!set) connections.set(user.id, (set = new Set()));
+    const set = connections.get(user.id) ?? new Set<Conn>();
+    makeRoom(set);
+    connections.set(user.id, set);
     // a new connection always starts as not visible, whatever its tab said before
-    const conn: Conn = { res, tab: tabOf(req.query.tab), visibleUntil: 0 };
+    const conn: Conn = {
+      res,
+      tab: tabOf(req.query.tab),
+      visibleUntil: 0,
+      evict: () => {
+        cleanup();
+        res.end(`retry: ${EVICTED_RETRY_MS + Math.floor(Math.random() * EVICTED_RETRY_MS)}\n\n`);
+        // un client che non legge terrebbe aperto il socket
+        setTimeout(() => res.destroy(), 5000).unref();
+      },
+    };
     set.add(conn);
 
     let seq = 0;

@@ -10,7 +10,8 @@
  *   riuscito scrive `last_alert_sent_at`. Senza conferma entro `gestorePushAckSeconds` il dispatcher manda WhatsApp/Telegram.
  * Senza VAPID_* e' un no-op: nessun sender registrato.
  */
-import { and, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
+import { isPushEndpoint } from "@cecampo/shared";
 import webpush from "web-push";
 import { brand, env, features } from "../config/env";
 import { db, schema } from "../db/client";
@@ -26,9 +27,13 @@ export interface PushSubscriptionLike {
   endpoint: string;
   keys: { p256dh: string; auth: string };
 }
-/** Opzioni di ogni invio: un'ora di vita e urgenza alta, cosi' iOS/Android recapitano subito anche a schermo spento. */
-export const WEB_PUSH_OPTIONS = { TTL: 3600, urgency: "high" } as const;
-export type WebPushOptions = { TTL: number; urgency: "very-low" | "low" | "normal" | "high" };
+/** Opzioni di ogni invio: un'ora di vita e urgenza alta, cosi' iOS/Android recapitano subito anche a schermo spento; `timeout` = inattivita' del socket. */
+export const WEB_PUSH_OPTIONS = { TTL: 3600, urgency: "high", timeout: 10_000 } as const;
+export type WebPushOptions = { TTL: number; urgency: "very-low" | "low" | "normal" | "high"; timeout: number };
+/** Limite complessivo di un invio: il `timeout` di web-push riparte a ogni byte ricevuto, questo no. */
+export const pushLimits = { sendDeadlineMs: 15_000 };
+/** Iscrizioni per utente: oltre, si toglie quella in disuso da piu' tempo. */
+export const MAX_PUSH_SUBSCRIPTIONS = 10;
 /** Il trasporto riceve le opzioni dell'invio: quello vero le passa a `web-push`, quelli dei test le possono controllare. */
 export type WebPushTransport = (sub: PushSubscriptionLike, payload: string, options: WebPushOptions) => Promise<void>;
 
@@ -40,28 +45,49 @@ export function setWebPushTransport(t: WebPushTransport | null) {
 
 const { pushSubscriptions: subs } = schema;
 
+async function withDeadline(send: Promise<void>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      send,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function sendToUser(userId: string, payload: PushPayload): Promise<void> {
-  if (!transport) return;
-  const rows = await db.select().from(subs).where(eq(subs.userId, userId));
+  const send = transport;
+  if (!send) return;
+  const all = await db.select().from(subs).where(eq(subs.userId, userId)).orderBy(desc(subs.createdAt));
+  // righe salvate prima del controllo all'iscrizione: mai un invio verso un host che non e' un servizio push
+  const bad = all.filter((r) => !isPushEndpoint(r.endpoint));
+  if (bad.length > 0) await db.delete(subs).where(inArray(subs.id, bad.map((r) => r.id)));
+  const rows = all.filter((r) => isPushEndpoint(r.endpoint)).slice(0, MAX_PUSH_SUBSCRIPTIONS);
   const base = { title: payload.title, body: payload.body, url: payload.url ?? "/", tag: payload.tag };
   const apiBase = env.PUBLIC_BASE_URL.replace(/\/$/, "");
-  for (const r of rows) {
+  // in parallelo: un dispositivo lento non ritarda gli altri
+  const sendOne = async (r: (typeof rows)[number]) => {
     // per-dispositivo: il token lega la conferma alla sua iscrizione
     const body = JSON.stringify(payload.ack ? { ...base, ackUrl: `${apiBase}/api/push/ack?t=${signAckToken({ subscriptionId: r.id, kind: payload.ack.kind, refId: payload.ack.id })}` } : base);
     // l'istante si prende prima dell'invio: una conferma veloce non deve risultare precedente a `last_alert_sent_at`
     const at = new Date();
     try {
-      await transport({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }, body, { ...WEB_PUSH_OPTIONS });
+      await withDeadline(send({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }, body, { ...WEB_PUSH_OPTIONS }), pushLimits.sendDeadlineMs);
       await db.update(subs).set({ lastOkAt: at, ...(payload.ack ? { lastAlertSentAt: at } : {}) }).where(eq(subs.id, r.id));
       await recordUsage({ provider: "push", metric: "push_sent", quantity: 1, unit: "push", zeroCostIfNoPrice: true }, { userId, actorRole: "system", channel: "system" }).catch(
         () => undefined,
       );
     } catch (e) {
       const status = (e as { statusCode?: number }).statusCode;
-      if (status === 404 || status === 410) await db.delete(subs).where(and(eq(subs.id, r.id)));
+      if (status === 404 || status === 410) await db.delete(subs).where(eq(subs.id, r.id));
       else console.error("[push] send failed:", (e as Error).message);
     }
-  }
+  };
+  await Promise.all(rows.map(sendOne));
 }
 
 /** Operazione a cui attribuire il push (la verifica o il commit che lo ha causato); senza, il wrapper ne apre una libera. */
