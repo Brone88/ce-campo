@@ -20,7 +20,7 @@ import { playerTrialEnd } from "../../domain/plans";
 import { db, schema } from "../../db/client";
 import { inShortOperation } from "../../channels/ops";
 import { requestEmailOtp, requestPhoneOtp, requestReauthOtp, verifyEmailOtp, verifyPhoneOtp, verifyReauthOtp, type OtpRequestResult, type OtpVerifyResult } from "../../channels/verify/otp";
-import { linkVerifiedEmail } from "../../channels/linking/links";
+import { findOwnerOfExternal, linkVerifiedEmail } from "../../channels/linking/links";
 import { notifyContactChange } from "../../channels/verify/change-notice";
 import { normalizePhone } from "../../channels/phone";
 import { syncStripeEmail } from "../../billing/customer";
@@ -97,7 +97,9 @@ async function normalizeNewEmail(req: Request, userId: string, requested: string
     // qualunque indirizzo diverso dall'attuale (anche se questo non e' verificato) vuole la conferma d'identita'
     await assertRecentReauth(req);
     const [taken] = await db.select({ id: users.id }).from(users).where(and(eq(users.email, requested), ne(users.id, userId)));
-    if (taken) throw httpError(409, "email_in_use");
+    // occupato anche se e' il canale email attivo di un altro utente
+    const owner = await findOwnerOfExternal("email", requested);
+    if (taken || (owner && owner !== userId)) throw httpError(409, "email_in_use");
     // Il nuovo indirizzo resta nel record di verifica (target): users.email cambia solo a OTP verificato (docs/02 §2.2).
     return requested;
   }

@@ -186,6 +186,7 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
   const status = (e: unknown) => (e instanceof ApiError ? e.status : 0);
   const code_ = (e: unknown) => (e instanceof ApiError ? e.code : undefined);
   const retryAfter = (e: unknown) => errorBody<{ retryAfterSeconds?: number }>(e)?.retryAfterSeconds ?? DEFAULT_COOLDOWN;
+  const inUse = () => (kind === "email" ? toast(t("contactChange.err.emailInUse")) : setError(t("gestore.otp.phoneInUse")));
   const generic = (e: unknown) => toast(e instanceof ApiError ? t("err.generic") : t("err.network"));
 
   // codice di conferma alla email attuale (solo chi non ha la password); parte dal clic su «Cambia»
@@ -287,7 +288,7 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
         if (resend) toast(t("contactChange.err.cooldown", { seconds: secs }));
         else setError(t("contactChange.err.cooldown", { seconds: secs }));
       } else if (s === 429) toast(t("contactChange.err.passwordLocked"));
-      else if (s === 409) setError(kind === "email" ? t("contactChange.err.emailInUse") : t("gestore.otp.phoneInUse"));
+      else if (s === 409) inUse();
       else if (s === 400) setError(kind === "email" ? t("contactChange.err.invalid.email") : t("contactChange.err.invalid.phone"));
       else if (s === 502) toast(t("gestore.otp.sendFailed"));
       else generic(e);
@@ -342,7 +343,7 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
           }
         } else if (s === 409) {
           setStep("contact");
-          setError(kind === "email" ? t("contactChange.err.emailInUse") : t("gestore.otp.phoneInUse"));
+          inUse();
         } else if (s === 403) {
           toast(t("contactChange.err.confirmExpired"));
           setMode(baseMode);

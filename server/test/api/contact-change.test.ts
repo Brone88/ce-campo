@@ -229,18 +229,34 @@ describe("cambio email", () => {
     expect(await links(c.id)).toEqual(["email:revoked", "telegram:active", "whatsapp:active:primary"]);
   });
 
-  it("nuovo indirizzo attivo su un altro utente: la verifica riesce e il canale si scollega", async () => {
+  it("nuovo indirizzo gia' canale di un altro utente: 409 alla richiesta, nessun codice inviato", async () => {
     const c = await setup();
     const other = await setup();
-    // l'indirizzo e' un vecchio link attivo dell'altro utente, non il suo recapito
     const ghost = `${uniq()}@test.local`;
     await db.update(schema.channelLinks).set({ externalUserId: ghost, chatId: ghost }).where(and(eq(schema.channelLinks.userId, other.id), eq(schema.channelLinks.provider, "email")));
     await confirm(c.agent);
-    const ch = await changeEmail(c, ghost);
-    expect((await ch.verify()).status).toBe(200);
-    expect(lastEmail(c.email)!.html).toContain("Il canale Email è stato scollegato");
-    expect((await userOf(c.id)).email).toBe(ghost);
-    expect(await links(c.id)).toEqual(["email:revoked", "telegram:active", "whatsapp:active:primary"]);
+    const r = await c.agent.post("/api/auth/email/otp/request").send({ email: ghost });
+    expect([r.status, r.body.error]).toEqual([409, "email_in_use"]);
+    expect(lastEmail(ghost)).toBeUndefined();
+  });
+
+  it("indirizzo diventato canale di un altro utente dopo la richiesta: 409 alla verifica, niente cambia (anche alla prima verifica)", async () => {
+    for (const verified of [true, false]) {
+      const c = await setup();
+      const other = await setup();
+      if (!verified) await db.update(schema.users).set({ emailVerifiedAt: null }).where(eq(schema.users.id, c.id));
+      const before = await links(c.id);
+      await confirm(c.agent);
+      const ch = await changeEmail(c);
+      await db.update(schema.channelLinks).set({ externalUserId: ch.email, chatId: ch.email }).where(and(eq(schema.channelLinks.userId, other.id), eq(schema.channelLinks.provider, "email")));
+      const r = await ch.verify();
+      expect([r.status, r.body.error]).toEqual([409, "email_in_use"]);
+      const u = await userOf(c.id);
+      expect(u.email).toBe(c.email);
+      expect(u.emailVerifiedAt !== null).toBe(verified);
+      expect(await links(c.id)).toEqual(before);
+      expect((await emailLink(c.id)).externalUserId).toBe(c.email);
+    }
   });
 
   it("prima verifica: collega il canale, non principale (anche con un indirizzo diverso)", async () => {
@@ -256,15 +272,13 @@ describe("cambio email", () => {
     }
   });
 
-  it("prima verifica con l'indirizzo attivo su un altro utente: riesce, senza canale", async () => {
+  it("prima verifica dell'indirizzo di registrazione, gia' canale di un altro utente: riesce, senza canale", async () => {
     const c = await setup();
     const other = await setup();
     await db.delete(schema.channelLinks).where(and(eq(schema.channelLinks.userId, c.id), eq(schema.channelLinks.provider, "email")));
     await db.update(schema.users).set({ emailVerifiedAt: null }).where(eq(schema.users.id, c.id));
-    const ghost = `${uniq()}@test.local`;
-    await db.update(schema.channelLinks).set({ externalUserId: ghost, chatId: ghost }).where(and(eq(schema.channelLinks.userId, other.id), eq(schema.channelLinks.provider, "email")));
-    await confirm(c.agent);
-    const ch = await changeEmail(c, ghost);
+    await db.update(schema.channelLinks).set({ externalUserId: c.email, chatId: c.email }).where(and(eq(schema.channelLinks.userId, other.id), eq(schema.channelLinks.provider, "email")));
+    const ch = await changeEmail(c, c.email);
     expect((await ch.verify()).status).toBe(200);
     expect((await userOf(c.id)).emailVerifiedAt).not.toBeNull();
     expect(await links(c.id)).toEqual(["telegram:active", "whatsapp:active:primary"]);

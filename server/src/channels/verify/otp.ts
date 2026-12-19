@@ -29,7 +29,7 @@ export const OTP_MAX_ATTEMPTS = 5;
 export type OtpRequestResult =
   | { ok: true; expiresAt: Date }
   | { ok: false; reason: "invalid_target" | "cooldown" | "phone_in_use" | "send_failed"; retryAfterSeconds?: number };
-/** `changed`: c'era un recapito verificato diverso dal nuovo; `previous`: vecchia email (solo per l'email); `unlinked`: il canale legato era attivo ed e' stato scollegato (telefono sempre, email solo se il nuovo indirizzo e' di un altro utente: altrimenti il canale email passa al nuovo indirizzo). */
+/** `changed`: c'era un recapito verificato diverso dal nuovo; `previous`: vecchia email (solo per l'email); `unlinked`: il canale legato era attivo ed e' stato scollegato (solo WhatsApp: il canale email passa al nuovo indirizzo). */
 export type OtpVerifyResult = { ok: true; changed: boolean; previous: string | null; unlinked: boolean } | { ok: false; reason: "invalid_code" | "expired" | "locked" | "not_found" | "email_in_use" | "phone_in_use" | "send_failed" | "reauth_required" };
 type Kind = "email_otp" | "phone_otp" | "reauth_otp";
 type RowResult = { ok: true; row: typeof v.$inferSelect } | { ok: false; reason: Extract<OtpVerifyResult, { ok: false }>["reason"] };
@@ -171,15 +171,15 @@ export async function verifyEmailOtp(userId: string, emailRaw: string, code: str
       const [u] = await tx.select().from(users).where(eq(users.id, userId)).for("update");
       if (!u) return { ok: false as const, reason: "not_found" as const };
       const differs = u.email !== email;
+      // il nuovo indirizzo e' gia' il canale email attivo di un altro utente: il cambio fallisce e non modifica nulla
+      const owner = differs ? await findOwnerOfExternal("email", email, tx) : null;
+      if (owner && owner !== userId) return { ok: false as const, reason: "email_in_use" as const };
       const changed = differs && u.emailVerifiedAt !== null;
-      let unlinked = false;
       await tx.update(users).set({ email, emailVerifiedAt: new Date() }).where(eq(users.id, userId));
       const link = await findActiveLink(userId, "email", tx);
       if (differs && link) {
-        // il canale email segue l'indirizzo (conserva principale e data); se l'indirizzo e' attivo su un altro utente si scollega
-        const owner = await findOwnerOfExternal("email", email, tx);
-        if (owner && owner !== userId) unlinked = await revokeLink(userId, "email", tx);
-        else await tx.update(schema.channelLinks).set({ externalUserId: email, chatId: email }).where(eq(schema.channelLinks.id, link.id));
+        // il canale email segue l'indirizzo (conserva principale e data)
+        await tx.update(schema.channelLinks).set({ externalUserId: email, chatId: email }).where(eq(schema.channelLinks.id, link.id));
       } else if (!link && u.emailVerifiedAt === null) {
         // prima verifica: il canale email si collega da solo, non principale
         await linkVerifiedEmail(tx, userId, email);
@@ -190,9 +190,9 @@ export async function verifyEmailOtp(userId: string, emailRaw: string, code: str
           .update(v)
           .set({ consumedAt: new Date() })
           .where(and(eq(v.userId, userId), eq(v.kind, "password_reset"), isNull(v.consumedAt)));
-        if (changed) await audit(tx, { type: "account.email_changed", entityType: "user", entityId: userId, actorUserId: userId, actorRole: u.role, payload: { unlinked: unlinked ? ["email"] : [] } });
+        if (changed) await audit(tx, { type: "account.email_changed", entityType: "user", entityId: userId, actorUserId: userId, actorRole: u.role, payload: { unlinked: [] } });
       }
-      return { ok: true as const, changed, previous: u.email, unlinked };
+      return { ok: true as const, changed, previous: u.email, unlinked: false };
     });
   } catch (e) {
     const x = e as { code?: string; cause?: { code?: string } };

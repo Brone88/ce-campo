@@ -17,11 +17,10 @@ const maskEmail = (e: string) => {
   return `${e.slice(0, 1)}•••@${e.slice(at + 1)}`;
 };
 
-export function emailChangedBody(newEmail: string, unlinked: boolean): string {
+export function emailChangedBody(newEmail: string): string {
   return (
     "<h2>Email dell’account cambiata</h2>" +
     `<p>L’email del tuo account è stata cambiata. Il nuovo indirizzo è ${esc(maskEmail(newEmail))}. Da ora questo indirizzo non riceve più le nostre comunicazioni.</p>` +
-    (unlinked ? "<p>Il canale Email è stato scollegato.</p>" : "") +
     "<p>Le sessioni aperte sugli altri dispositivi sono state chiuse.</p>"
   );
 }
@@ -55,7 +54,7 @@ export async function notifyContactChange(a: {
     }
     if (!to) return;
     const subject = a.kind === "email" ? EMAIL_CHANGED_SUBJECT : PHONE_CHANGED_SUBJECT;
-    const html = a.kind === "email" ? emailChangedBody(a.newValue, a.unlinked) : phoneChangedBody(a.newValue, a.unlinked, a.role);
+    const html = a.kind === "email" ? emailChangedBody(a.newValue) : phoneChangedBody(a.newValue, a.unlinked, a.role);
     await inShortOperation({ type: "verification", userId: a.userId, actorRole: a.role, channel: "email" }, async () => {
       await sendEmail({ to: to!, subject, html });
     });

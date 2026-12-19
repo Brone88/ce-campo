@@ -147,6 +147,27 @@ describe("ContactChange: telefono con password", () => {
     expect(screen.getByLabelText("Telefono")).toHaveValue("333 9998877");
   });
 
+  test("email già di un altro utente: toast d'errore e si resta sul campo, alla richiesta e alla verifica", async () => {
+    for (const step of ["request", "verify"] as const) {
+      stub({ [`/api/auth/email/otp/${step}`]: fail(409, "email_in_use") });
+      const view = setup({ kind: "email", current: "vecchia@example.com" });
+      await click("Cambia email");
+      await type("Password attuale", "segreta");
+      await click("Continua");
+      await screen.findByLabelText("Email");
+      await type("Email", "nuova@example.com");
+      await click("Invia il codice");
+      if (step === "verify") {
+        await type("Codice", "123456");
+        await click("Verifica codice");
+      }
+      expect(await screen.findByText("Questa email è già collegata a un altro account.")).toBeInTheDocument();
+      expect(screen.getByLabelText("Email")).toHaveValue("nuova@example.com");
+      expect(screen.getByLabelText("Email")).not.toHaveAttribute("aria-invalid", "true");
+      view.unmount();
+    }
+  });
+
   test("stesso numero dell'attuale: errore senza chiamare il server", async () => {
     const calls = stub({});
     setup();
