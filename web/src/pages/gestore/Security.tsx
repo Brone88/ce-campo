@@ -19,7 +19,7 @@ export function GestoreSecurity() {
   const me = useMe().data;
   const { active } = useActiveStructure();
   const channels = useQuery({ queryKey: GK.channels(active?.id), queryFn: () => api.gestore.channels(active?.id), enabled: !!active });
-  /** «Cambia email» aperto: il modulo del codice si nasconde ma tiene il suo stato. */
+  /** «Cambia email» aperto: modulo del codice e sottotitolo si nascondono, il modulo tiene il suo stato. */
   const [changingEmail, setChangingEmail] = useState(false);
   if (!me) return null;
   const linked = (provider: "email" | "whatsapp") => !!channels.data?.channels.some((c) => c.provider === provider && c.linked);
@@ -48,7 +48,7 @@ export function GestoreSecurity() {
           index={1}
           done={me.verification.email}
           title={me.verification.email ? t("register.email-verificata") : t("verify.email")}
-          sub={me.verification.email ? undefined : t("security.emailCodeTo", { email })}
+          sub={me.verification.email || changingEmail ? undefined : t("security.emailCodeTo", { email })}
           detail={change("email")}
         >
           <div hidden={changingEmail}>

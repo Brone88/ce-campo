@@ -133,7 +133,7 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
   const me = useMe().data;
   const [params, setParams] = useSearchParams();
   const identity = params.get("identity");
-  /** «Cambia email» aperto sotto il modulo del codice: il modulo si nasconde (resta un solo pulsante primario) ma tiene il suo stato. */
+  /** «Cambia email» aperto sotto il modulo del codice: modulo e sottotitolo si nascondono (resta un solo pulsante primario) ma il modulo tiene il suo stato. */
   const [changingEmail, setChangingEmail] = useState(false);
   const [identityError, setIdentityError] = useState(false);
   const account = context === "account";
@@ -184,7 +184,7 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
       index={index}
       done={v.email}
       title={v.email ? t("register.email-verificata") : t("verify.email")}
-      sub={account && v.email ? undefined : t("register.inserisci-il-codice-ricevuto")}
+      sub={(account && v.email) || changingEmail ? undefined : t("register.inserisci-il-codice-ricevuto")}
       detail={account ? change("email") : undefined}
     >
       <div hidden={changingEmail}>

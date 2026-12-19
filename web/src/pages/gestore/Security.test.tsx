@@ -74,8 +74,10 @@ describe("Dati e sicurezza del gestore", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Cambia email" }));
     expect(await screen.findByRole("button", { name: "Continua" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Invia il codice" })).toBeNull();
+    expect(screen.queryByText("Ti inviamo un codice a g@example.com")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Annulla" }));
     expect(screen.getByRole("button", { name: "Invia il codice" })).toBeInTheDocument();
+    expect(screen.getByText("Ti inviamo un codice a g@example.com")).toBeInTheDocument();
   });
 
   test("senza password e con l'email non verificata la conferma passa da Google", async () => {

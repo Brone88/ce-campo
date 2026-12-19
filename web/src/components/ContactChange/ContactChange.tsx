@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { api, apiUrl, ApiError, errorBody } from "../../core/api";
@@ -70,11 +70,16 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
   const qc = useQueryClient();
   const googleConfirm = !!googleProp && !hasPassword;
   const baseMode = googleConfirm ? "google" : hasPassword ? "password" : "code";
-  const [step, setStep] = useState<Step>("idle");
-  const [modeState, setMode] = useState<"password" | "code" | "google">(baseMode);
-  const mode = googleConfirm ? "google" : modeState;
   const [params, setParams] = useSearchParams();
   const conferma = params.get("conferma");
+  // al ritorno da Google si parte già dal passo giusto, senza mostrare per un istante quello chiuso
+  const [step, setStep] = useState<Step>(() => {
+    if (!googleConfirm || !conferma || rememberedKind() !== kind) return "idle";
+    if (conferma === "ok") return "contact";
+    return conferma === "altro-account" || conferma === "errore" ? "identity" : "idle";
+  });
+  const [modeState, setMode] = useState<"password" | "code" | "google">(baseMode);
+  const mode = googleConfirm ? "google" : modeState;
   const [password, setPassword] = useState("");
   const [idCode, setIdCode] = useState("");
   const [value, setValue] = useState("");
@@ -92,7 +97,8 @@ export function ContactChange({ kind, role, current, channelLinked, channelsPath
   const focusDone = useRef(false);
 
   const open = step !== "idle";
-  useEffect(() => {
+  // prima del disegno: la pagina nasconde il modulo del codice senza lampeggio
+  useLayoutEffect(() => {
     if (!open) return;
     onOpenChange?.(true);
     return () => onOpenChange?.(false);
