@@ -247,9 +247,9 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     const key = `chat-${p.id}`;
     const reply = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "Mercoledì alle 21, calcetto, vicino a me" });
     const text1 = reply && "text" in reply ? reply.text : "";
-    expect(text1).toContain("La prenotazione avverrà in manuale. Va bene?");
+    expect(text1).toContain("Se c'è posto nella prima prenoto subito. Per le altre chiedo prima a te. Va bene?");
     expect(text1).not.toMatch(/^\d+\) /m);
-    expect(text1).toContain("Dimmi sì e parto. Se preferisci che prenoti io appena trovo, scrivimi «automatica».");
+    expect(text1).toContain("Dimmi sì e parto. Se preferisci che prenoti subito anche le altre, scrivimi «automatica».");
     const fake = fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
     const reply2 = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "sì" });
     expect(fake.calls.length).toBe(2);
@@ -279,7 +279,7 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     fakeOpenAI([...draftAndPreview]);
     const key = `chat-${p.id}`;
     const r1 = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "Mercoledì alle 21, calcetto, vicino a me" });
-    expect(r1 && "text" in r1 ? r1.text : "").toContain("La prenotazione avverrà in automatico. Va bene?");
+    expect(r1 && "text" in r1 ? r1.text : "").toContain("Prenoto subito la prima che ha posto. Va bene?");
     fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
     await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "fai manuale" });
     expect((await getActiveSearch(p.id))?.mode).toBe("manual");

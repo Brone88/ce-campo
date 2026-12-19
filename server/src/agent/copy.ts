@@ -370,8 +370,10 @@ export function copy(b: AgentBrand = runtimeBrand) {
       greetingBody: "Dimmi quando e dove vuoi giocare. Al resto penso io.",
       // UC02/UC03
       alternativesQuestion: "Vuoi valutare anche queste alternative?",
-      bookingAuto: "La prenotazione avverrà in automatico.",
-      bookingManual: "La prenotazione avverrà in manuale.",
+      bookingAuto: "Prenoto subito la prima che ha posto.",
+      bookingManual: "Se c'è posto nella prima prenoto subito. Per le altre chiedo prima a te.",
+      // una sola struttura: è la prima scelta, manuale e automatica coincidono (Trello #159)
+      bookingSingle: "Se c'è posto prenoto subito.",
       isOk: "Va bene?",
       profileLabel: (name: string) => `Profilo: ${name}`,
       profileGone: "Questo profilo non esiste più. Dimmi se vuoi usare la preferenza personale o un altro profilo.",

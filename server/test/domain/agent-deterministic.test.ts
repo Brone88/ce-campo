@@ -1198,7 +1198,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
       () => ({ text: "Ecco il riepilogo." }),
     ]);
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me", "player", "telegram", key);
-    expect(r1.plainText).toContain("La prenotazione avverrà in automatico. Va bene?");
+    expect(r1.plainText).toContain("Prenoto subito la prima che ha posto. Va bene?");
     expect(r1.plainText).not.toContain("Avvia ricerca disponibilità");
     expect(r1.plainText).not.toContain("Salva come predefinito");
     const opts = (await scopeOf(key)).agent.last!.options as Array<{ n: number; silent?: boolean }>;

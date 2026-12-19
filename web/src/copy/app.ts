@@ -94,6 +94,7 @@ export const app = {
   "structure.fields.many": "{n} campi", // TODO(copy:app)
   "prefs.structureExcludedNote": "Una struttura esclusa non verrà contattata né prenotata, anche se è libera.", // TODO(copy:app): le preferenze sono per struttura
   "search.structures.noneSelected": "Seleziona almeno una struttura per avviare la ricerca.", // TODO(copy:app)
+  "search.confirm.single": "Se c'è posto prenoto subito.", // TODO(copy:app)
   "search.structures.allUnavailable": "Nessuna struttura è disponibile in questo orario.", // TODO(copy:app)
   "structures.moveUp": "Sposta su {name}", // TODO(copy:app)
   "structures.moveDown": "Sposta giù {name}", // TODO(copy:app)

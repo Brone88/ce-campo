@@ -21,11 +21,11 @@ export const sportLabel = (t: number | null | undefined) => (t ? `Calcetto ${t}`
 
 type PreviewRow = SearchPreview["list"][number];
 
-const listRow = (footballType: number | null | undefined, f: PreviewRow, i: number, tag: string) => ({
+const listRow = (footballType: number | null | undefined, f: PreviewRow, i: number, tag: string | undefined) => ({
   indicator: String(i + 1).padStart(2, "0"),
   ...(footballType ? { visual: { footballType: footballType as FootballType, photoUrl: f.photoUrl } } : {}),
   title: f.structureName,
-  subtitle: [tag, fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
+  subtitle: [tag, fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].filter(Boolean).join(" · "),
 });
 
 type Availability = { availability: "closed" | "unavailable" | null; closedReason: string | null; unavailableReason?: string | null };
@@ -70,6 +70,8 @@ export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapSt
   const auto = recap.mode === "auto";
   const open = p.list.filter((f) => !f.availability);
   const unavailable = p.list.filter((f) => f.availability);
+  // una sola struttura con posto: è la prima scelta e si prenota da sola in ogni modalità, non c'è niente da scegliere
+  const single = open.length === 1;
   return {
     type: "search_confirm",
     recapId: recap.id,
@@ -78,7 +80,7 @@ export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapSt
     subtitle: `${slotLabel(p.startAt, p.endAt)} · ${sportLabel(p.criteria.footballType)} · 90 minuti${recap.profileName ? ` · ${c.text.profileLabel(recap.profileName)}` : ""}`,
     // canali di testo: prima le strutture con posto, numerate e col tag per posizione fra queste sole; le chiuse o non disponibili
     // seguono come `items` con la loro etichetta (senza spunta, senza avvisi)
-    rows: items ? [] : open.map((f, i) => listRow(p.criteria.footballType, f, i, i === 0 ? c.text.firstChoice : c.text.alternative)),
+    rows: items ? [] : open.map((f, i) => listRow(p.criteria.footballType, f, i, single ? undefined : i === 0 ? c.text.firstChoice : c.text.alternative)),
     ...(items
       ? {
           items,
@@ -89,7 +91,7 @@ export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapSt
         ? { items: unavailable.map((f) => structureItem(p.criteria.footballType, f, false, availabilityStatus(t, f))) }
         : {}),
     checkbox: { label: c.label.automaticBooking, checked: auto, editable: true },
-    statement: `${auto ? c.text.bookingAuto : c.text.bookingManual} ${c.text.isOk}`,
+    statement: `${single ? c.text.bookingSingle : auto ? c.text.bookingAuto : c.text.bookingManual} ${c.text.isOk}`,
     action: t.act(c.label.startSearch, "primary", "authorize_search", { recapId: recap.id }, { yes: true }),
   };
 }
@@ -311,8 +313,9 @@ const CLOSING = {
   order: "Sono in ordine di preferenza.",
   picker: "Dimmi sì, no, oppure quali togliere.",
   whichBooking: "Quale? Scrivimi il codice, oppure il campo e il giorno.",
-  modeManual: "Dimmi sì e parto. Se preferisci che prenoti io appena trovo, scrivimi «automatica».",
-  modeAuto: "Dimmi sì e parto. Se preferisci scegliere tu, scrivimi «manuale».",
+  modeSingle: "Dimmi sì e parto.",
+  modeManual: "Dimmi sì e parto. Se preferisci che prenoti subito anche le altre, scrivimi «automatica».",
+  modeAuto: "Dimmi sì e parto. Se per le altre preferisci decidere tu, scrivimi «manuale».",
   recap: "Dimmi sì e parto, oppure scrivimi «automatica» o «manuale» per cambiare.",
 };
 
@@ -477,7 +480,7 @@ export function renderForText(
           break;
         }
         if (listed >= 3) lines.push(CLOSING.order);
-        lines.push(w.statement, w.checkbox.checked ? CLOSING.modeAuto : CLOSING.modeManual);
+        lines.push(w.statement, listed === 1 ? CLOSING.modeSingle : w.checkbox.checked ? CLOSING.modeAuto : CLOSING.modeManual);
         push([w.action], true);
         break;
       }

@@ -300,6 +300,18 @@ describe("WidgetView: ogni tipo di widget", () => {
     expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { automatic: true, structureIds: [uuid(3), uuid(2)] });
   });
 
+  test("SearchConfirm: con una sola struttura spuntata la casella lascia il posto alla nota e torna con la seconda (#159)", () => {
+    renderApp(<WidgetView widget={confirmWith()} onAction={vi.fn()} />);
+    const box = () => screen.queryByRole("checkbox", { name: "Prenotazione automatica" });
+    expect(box()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Sporting" }));
+    expect(box()).not.toBeInTheDocument();
+    expect(screen.getByText("Se c'è posto prenoto subito.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Sporting" }));
+    expect(box()).toBeInTheDocument();
+    expect(screen.queryByText("Se c'è posto prenoto subito.")).not.toBeInTheDocument();
+  });
+
   test("SearchConfirm: una struttura con stato è spenta e ferma, il sottotitolo è lo stato; non entra in structureIds", () => {
     const onAction = vi.fn();
     const w = confirmWith({

@@ -274,7 +274,8 @@ describe("widgets", () => {
     expect(r.text).toContain("• Antistadio (2 campi)");
     expect(r.text).toContain("• Sporting");
     expect(r.text).toContain("Sono in ordine di preferenza.\n\nDimmi sì, no, oppure quali togliere.");
-    expect(r.text).toContain("La prenotazione avverrà in manuale. Va bene?\nDimmi sì e parto. Se preferisci che prenoti io appena trovo, scrivimi «automatica».");
+    expect(r.text).toContain("La prenotazione avverrà in manuale. Va bene?\nDimmi sì e parto.");
+    expect(r.text).not.toContain("scrivimi «automatica»"); // una sola struttura (Trello #159)
     expect(r.text).not.toContain("Avvia ricerca disponibilità");
     expect(r.text).not.toMatch(/^\d+\) /m);
     expect(r.options).toEqual([{ n: 0, silent: true, actionId: "a8", label: "Avvia ricerca disponibilità", yes: true, command: "authorize_search" }]);

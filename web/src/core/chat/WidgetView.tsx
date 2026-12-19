@@ -159,6 +159,8 @@ function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widge
   // solo le righe aperte contano: se non ce n'è nessuna perché sono tutte chiuse o non disponibili, si dice quello
   const allUnavailable = hasItems && items.length > 0 && items.every((it) => it.status);
   const none = hasItems && items.length > 0 && !items.some((it) => it.checked);
+  // una sola struttura scelta: è la prima preferenza e si prenota da sola in ogni modalità, la casella non serve (Trello #159)
+  const single = items.filter((it) => it.checked && !it.status).length === 1;
   const hint = widget.hint ? <InfoTip title={widget.title ?? ""}>{widget.hint}</InfoTip> : null;
   const input: ChatActionInput = hasItems ? { automatic, structureIds: items.filter((it) => it.checked).map((it) => it.id) } : { automatic };
   const action = none || allUnavailable ? { ...widget.action, disabled: true } : widget.action;
@@ -190,7 +192,11 @@ function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widge
           ))}
         </div>
       )}
-      <CheckField checked={automatic} onChange={setAutomatic} label={widget.checkbox.label} disabled={disabled || !widget.checkbox.editable} />
+      {single ? (
+        <InfoNote>{t("search.confirm.single")}</InfoNote>
+      ) : (
+        <CheckField checked={automatic} onChange={setAutomatic} label={widget.checkbox.label} disabled={disabled || !widget.checkbox.editable} />
+      )}
       {!widget.spent && <ActionList actions={[action]} onAction={onAction} input={input} disabled={disabled} />}
     </section>
   );

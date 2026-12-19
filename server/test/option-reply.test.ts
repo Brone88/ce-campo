@@ -144,8 +144,14 @@ describe("renderForText: chiusure a parole, mai un numero", () => {
 
   it("R7 e R8: modalità (testo) e selettore strutture", () => {
     const confirm = (checked: boolean): ChatWidget => ({ type: "search_confirm", recapId: "r", title: "T", rows: [], checkbox: { label: "c", checked, editable: true }, statement: "S?", action: act("a", "Avvia") }) as ChatWidget;
-    expect(renderForText("", [confirm(false)], { a: pend("authorize_search", { yes: true }) }).text).toBe("T\nS?\nDimmi sì e parto. Se preferisci che prenoti io appena trovo, scrivimi «automatica».");
-    expect(renderForText("", [confirm(true)], {}).text).toContain("Se preferisci scegliere tu, scrivimi «manuale».");
+    expect(renderForText("", [confirm(false)], { a: pend("authorize_search", { yes: true }) }).text).toBe("T\nS?\nDimmi sì e parto. Se preferisci che prenoti subito anche le altre, scrivimi «automatica».");
+    expect(renderForText("", [confirm(true)], {}).text).toContain("Se per le altre preferisci decidere tu, scrivimi «manuale».");
+    // una sola struttura: solo il sì, in entrambe le modalità; una chiusa in più non conta (Trello #159)
+    const closed = { structureId: "22222222-2222-4222-8222-222222222222", title: "B", checked: false, status: "Chiuso" };
+    for (const checked of [true, false]) {
+      const single = { ...confirm(checked), rows: [{ title: "A" }], items: [closed] } as ChatWidget;
+      expect(renderForText("", [single], {}).text).toBe("T\n• A\n• B (Chiuso)\nS?\nDimmi sì e parto.");
+    }
     const picker = { type: "structure_picker", title: "Alternative?", items: [{ structureId: "11111111-1111-4111-8111-111111111111", title: "A", checked: true }], action: act("p", "Sì") } as ChatWidget;
     expect(renderForText("", [picker], {}).text).toBe("Alternative?\n• A\nSono in ordine di preferenza.\n\nDimmi sì, no, oppure quali togliere.");
   });

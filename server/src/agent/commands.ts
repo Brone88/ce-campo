@@ -341,7 +341,8 @@ export async function proposeSearch(
     return {
       status: "confirm_shown",
       hint: ASKED_HINT,
-      mode: p.mode,
+      // una sola struttura: la modalità non cambia nulla e non si nomina (Trello #159)
+      ...(rows.filter((r) => r.checked).length === 1 ? {} : { mode: p.mode }),
       checked: rows.filter((r) => r.checked).map((r) => r.c.structureName),
       unchecked: openRows.filter((r) => !r.checked).map((r) => r.c.structureName),
       ...(unavailable.length > 0 ? { unavailable: unavailableOut } : {}),
@@ -358,7 +359,7 @@ export async function proposeSearch(
   t.conv.scope.recap = recap;
   t.widgets.push(searchConfirmWidget(t, p, recap));
   if (open.length === 0) return { status: "all_unavailable", hint: ASKED_HINT, unavailable: unavailableOut, startAt: p.startAt.toISOString() };
-  return { status: "confirm_shown", hint: ASKED_HINT, mode: p.mode, structures: open.map((st) => st.structureName), ...(unavailable.length > 0 ? { unavailable: unavailableOut } : {}), notices: await noticesOfStructures(open, p), startAt: p.startAt.toISOString() };
+  return { status: "confirm_shown", hint: ASKED_HINT, ...(open.length === 1 ? {} : { mode: p.mode }), structures: open.map((st) => st.structureName), ...(unavailable.length > 0 ? { unavailable: unavailableOut } : {}), notices: await noticesOfStructures(open, p), startAt: p.startAt.toISOString() };
 }
 
 /** «Sto verificando…» a parole: nella PWA lo stato lo dicono le schede (barra e etichetta), il messaggio ha solo i widget. */

@@ -78,6 +78,7 @@
 - La ricerca può essere avviata da form (UC04) oppure chat o dettatura (UC02), e l'agente può rispondere con **widget interattivi** equivalenti agli input strutturati.
 - **Riepilogo e autorizzazione (UC03):** dal modulo non c'è riepilogo (D57): la lista delle strutture con la prima preferenza, le alternative e quelle non disponibili sta nel modulo stesso, dove il giocatore cambia ordine e selezione per questa sola ricerca senza toccare il profilo, e «Avvia ricerca disponibilità» crea subito la ricerca. Il riepilogo con autorizzazione resta in chat. Le strutture chiuse o non disponibili nello slot cercato stanno in fondo alla lista, non selezionabili, con «Chiuso», «Chiuso · {motivo}» o «Non disponibile» (03 §3.1); non entrano nella ricerca, e se nessuna ha posto non si avvia (nell'app) o si chiede un altro giorno o un'altra ora (testo).
   - La modalità si sceglie sul modulo con la casella «Prenotazione automatica» (valore iniziale: il predefinito delle preferenze) e vale solo per questa ricerca; il predefinito si cambia solo da Account → Preferenze campi.
+  - In chat, con una sola struttura con posto, la modalità non si propone: è la prima scelta e si prenota da sola (D71).
 - **Una sola ricerca attiva per giocatore.** Per cambiare orario o vincoli: «Interrompi e prepara nuova richiesta» oppure «Mantieni la ricerca attuale» (UC11). La ricerca interrotta non può più generare prenotazioni.
 
 ## 3. Stati e disponibilità

@@ -106,7 +106,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     expect(confirm.rows.map((r) => r.title)).toEqual([A.name]);
     expect(confirm.action.label).toBe("Avvia ricerca disponibilità");
     expect(confirm.checkbox).toEqual({ label: "Prenotazione automatica", checked: false, editable: true });
-    expect(confirm.statement).toBe("La prenotazione avverrà in manuale. Va bene?");
+    expect(confirm.statement).toBe("Se c'è posto prenoto subito. Va bene?");
     expect(fake2.outputs[2]).toContain("confirm_shown");
 
     await click(p.id, confirm.action.id);
@@ -238,7 +238,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     const r1 = await say(p.id, "domani alle 21");
     const confirm = widget(r1, "search_confirm")!;
     expect(confirm.checkbox.checked).toBe(true);
-    expect(confirm.statement).toBe("La prenotazione avverrà in automatico. Va bene?");
+    expect(confirm.statement).toBe("Prenoto subito la prima che ha posto. Va bene?");
     await click(p.id, confirm.action.id, { automatic: false });
     expect((await getActiveSearch(p.id))!.mode).toBe("manual");
   });
@@ -261,7 +261,10 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
       () => ({ text: "" }),
     ]);
     const r2 = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "no" });
-    expect(r2 && "text" in r2 ? r2.text : "").toContain("La prenotazione avverrà in manuale. Va bene?");
+    // una sola struttura: si prenota da sola, niente scelta della modalità e niente etichetta di preferenza (Trello #159)
+    const text2 = r2 && "text" in r2 ? r2.text : "";
+    expect(text2).toContain("Se c'è posto prenoto subito. Va bene?\nDimmi sì e parto.");
+    expect(text2).not.toMatch(/automatica|manuale|Prima preferenza/);
     fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
     await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "sì" });
     expect(await searchRanks(p.id)).toEqual([A.id]);
