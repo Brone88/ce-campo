@@ -174,7 +174,7 @@ describe("widgets", () => {
       title: "Prima di partire",
       rows: [{ indicator: "01", title: "Antistadio" }],
       checkbox: { label: "Prenotazione automatica", checked: false, editable: true },
-      statement: "La prenotazione avverrà in manuale. Va bene?",
+      statement: "Se c'è posto prenoto subito. Va bene?",
       action: act("a8", "Avvia ricerca disponibilità"),
     },
   ];
@@ -214,12 +214,12 @@ describe("widgets", () => {
   it("search_confirm: «tutte non disponibili» solo senza righe aperte; un'aperta non spuntata dal profilo + una chiusa mostra la dichiarazione normale e il sì", () => {
     const sid = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
     const act: ChatAction = { id: "go", label: "Avvia ricerca disponibilità", variant: "primary", action: { type: "command", command: "authorize_search" } };
-    const base = { type: "search_confirm" as const, recapId: "r1", rows: [], checkbox: { label: "Prenotazione automatica", checked: false, editable: true }, statement: "La prenotazione avverrà in manuale. Va bene?", action: act };
+    const base = { type: "search_confirm" as const, recapId: "r1", rows: [], checkbox: { label: "Prenotazione automatica", checked: false, editable: true }, statement: "Se c'è posto prenoto subito. Va bene?", action: act };
     const pending: Record<string, PendingAction> = { go: { command: "authorize_search" as const, args: {}, createdAt: "", yes: true } };
     const open = { structureId: sid(1), title: "Aperta", checked: false, subtitle: "1 campo" };
     const closed = { structureId: sid(2), title: "Chiusa", checked: false, subtitle: "Chiuso", status: "Chiuso" };
     const mixed = renderForText("", [{ ...base, items: [open, closed] }], pending);
-    expect(mixed.text).toContain("La prenotazione avverrà in manuale. Va bene?");
+    expect(mixed.text).toContain("Se c'è posto prenoto subito. Va bene?");
     expect(mixed.text).not.toContain("Nessuna struttura è disponibile");
     expect(mixed.options.map((o) => o.actionId)).toEqual(["go"]);
     const none = renderForText("", [{ ...base, items: [closed] }], pending);
@@ -274,7 +274,7 @@ describe("widgets", () => {
     expect(r.text).toContain("• Antistadio (2 campi)");
     expect(r.text).toContain("• Sporting");
     expect(r.text).toContain("Sono in ordine di preferenza.\n\nDimmi sì, no, oppure quali togliere.");
-    expect(r.text).toContain("La prenotazione avverrà in manuale. Va bene?\nDimmi sì e parto.");
+    expect(r.text).toContain("Se c'è posto prenoto subito. Va bene?\nDimmi sì e parto.");
     expect(r.text).not.toContain("scrivimi «automatica»"); // una sola struttura (Trello #159)
     expect(r.text).not.toContain("Avvia ricerca disponibilità");
     expect(r.text).not.toMatch(/^\d+\) /m);
@@ -296,7 +296,7 @@ describe("widgets", () => {
       ],
       labels: { first: "Prima preferenza effettiva", other: "Alternativa" },
       checkbox: { label: "Prenotazione automatica", checked: false, editable: true },
-      statement: "La prenotazione avverrà in manuale. Va bene?",
+      statement: "Se c'è posto nella prima prenoto subito. Per le altre chiedo prima a te. Va bene?",
       action: { id: "a8", label: "Avvia ricerca disponibilità", variant: "primary", action: { type: "command", command: "authorize_search" } },
     };
     expect(ChatWidgetSchema.safeParse(confirm).success).toBe(true);
@@ -305,7 +305,7 @@ describe("widgets", () => {
     expect(r.text).toContain("• Sporting (Prima preferenza effettiva · 1 campo · 70 €)");
     expect(r.text).toContain("• Pineta (Alternativa)");
     expect(r.text).not.toContain("Sono in ordine di preferenza."); // meno di tre righe
-    expect(r.text).toContain("La prenotazione avverrà in manuale. Va bene?");
+    expect(r.text).toContain("Se c'è posto nella prima prenoto subito. Per le altre chiedo prima a te. Va bene?");
   });
 
   it("proposta di chiusura (#118): la scheda con impact e pulsanti dentro si legge identica alla scheda di prima con info e widget actions", () => {
@@ -340,7 +340,7 @@ describe("widgets", () => {
       recapId: "r",
       rows: [{ indicator: "01", title: "Antistadio", subtitle: "Prima preferenza effettiva · 2 campi" }],
       checkbox: { label: "Prenotazione automatica", checked: false, editable: true },
-      statement: "La prenotazione avverrà in manuale. Va bene?",
+      statement: "Se c'è posto prenoto subito. Va bene?",
       action: { id: "a8", label: "Avvia ricerca disponibilità", variant: "primary", action: { type: "command", command: "authorize_search" } },
     };
     const parsed = ChatWidgetSchema.safeParse(old);

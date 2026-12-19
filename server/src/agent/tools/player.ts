@@ -301,7 +301,7 @@ export const playerTools = [
     name: "preview_search",
     roles: ["player"],
     description:
-      "Mostra al giocatore modalità e lista dei campi e chiede conferma (status confirm_shown). Va chiamato appena draft_search risponde ready:true, senza altre domande: le strutture e la modalità vengono dalla preferenza personale o dal profilo scelto. Solo se il giocatore ha nominato lui delle strutture può prima proporre le alternative (status alternatives_offered: aspetta la risposta). Obbligatorio prima di start_search. Non avvia nulla.",
+      "Mostra al giocatore la lista delle strutture e, se sono più di una, la modalità, e chiede conferma (status confirm_shown). Va chiamato appena draft_search risponde ready:true, senza altre domande: le strutture e la modalità vengono dalla preferenza personale o dal profilo scelto. Solo se il giocatore ha nominato lui delle strutture può prima proporre le alternative (status alternatives_offered: aspetta la risposta). Obbligatorio prima di start_search. Non avvia nulla.",
     parameters: obj({ mode: oneOf(["auto", "manual"], "Modalità solo per questa ricerca (se l'utente la chiede)") }),
     schema: z.object({ mode: z.enum(["auto", "manual"]).optional() }).strict(),
     async run(t, a) {

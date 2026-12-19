@@ -160,7 +160,7 @@ function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widge
   const allUnavailable = hasItems && items.length > 0 && items.every((it) => it.status);
   const none = hasItems && items.length > 0 && !items.some((it) => it.checked);
   // una sola struttura scelta: è la prima preferenza e si prenota da sola in ogni modalità, la casella non serve (Trello #159)
-  const single = items.filter((it) => it.checked && !it.status).length === 1;
+  const single = (hasItems ? items.filter((it) => it.checked && !it.status) : widget.rows).length === 1;
   const hint = widget.hint ? <InfoTip title={widget.title ?? ""}>{widget.hint}</InfoTip> : null;
   const input: ChatActionInput = hasItems ? { automatic, structureIds: items.filter((it) => it.checked).map((it) => it.id) } : { automatic };
   const action = none || allUnavailable ? { ...widget.action, disabled: true } : widget.action;

@@ -70,8 +70,8 @@ export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapSt
   const auto = recap.mode === "auto";
   const open = p.list.filter((f) => !f.availability);
   const unavailable = p.list.filter((f) => f.availability);
-  // una sola struttura con posto: è la prima scelta e si prenota da sola in ogni modalità, non c'è niente da scegliere
-  const single = open.length === 1;
+  // una sola struttura da cercare (nell'app le spuntate): è la prima scelta e si prenota da sola in ogni modalità, non c'è niente da scegliere
+  const single = (items ? items.filter((it) => it.checked && !it.status) : open).length === 1;
   return {
     type: "search_confirm",
     recapId: recap.id,
@@ -457,15 +457,14 @@ export function renderForText(
         let listed = 0;
         if (w.items) {
           // only what will be searched, in order: the first checked is the effective first choice
-          w.items
-            .filter((it) => it.checked && !it.status)
-            .forEach((it, i) => {
-              const tag = w.labels ? (i === 0 ? w.labels.first : w.labels.other) : undefined;
-              const sub = [tag, it.subtitle].filter(Boolean).join(" · ");
-              lines.push(`• ${it.title}${sub ? ` (${sub})` : ""}`);
-              listed++;
-              lines.push(...noticeLines(notices?.byStructure, it.structureId, it.fieldIds ?? null, 2, w.slot));
-            });
+          const chosen = w.items.filter((it) => it.checked && !it.status);
+          chosen.forEach((it, i) => {
+            const tag = w.labels && chosen.length > 1 ? (i === 0 ? w.labels.first : w.labels.other) : undefined;
+            const sub = [tag, it.subtitle].filter(Boolean).join(" · ");
+            lines.push(`• ${it.title}${sub ? ` (${sub})` : ""}`);
+            listed++;
+            lines.push(...noticeLines(notices?.byStructure, it.structureId, it.fieldIds ?? null, 2, w.slot));
+          });
         }
         for (const r of w.rows) {
           lines.push(`${bulletOf(r.indicator, "•")} ${r.title}${r.subtitle ? ` (${r.subtitle})` : ""}`);

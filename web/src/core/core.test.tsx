@@ -91,7 +91,7 @@ describe("WidgetView: ogni tipo di widget", () => {
         title: "Prima di partire",
         rows: [{ indicator: "01", title: "Riga conferma" }],
         checkbox: { label: "Prenotazione automatica", checked: false, editable: true },
-        statement: "La prenotazione avverrà in manuale. Va bene?",
+        statement: "Se c'è posto prenoto subito. Va bene?",
         action: { ...act, id: "c1", label: "Avvia ricerca disponibilità" },
       },
       "Riga conferma",
@@ -253,9 +253,9 @@ describe("WidgetView: ogni tipo di widget", () => {
     const w: ChatWidget = {
       type: "search_confirm",
       recapId: "r1",
-      rows: [{ indicator: "01", title: "Antistadio" }],
+      rows: [{ indicator: "01", title: "Antistadio" }, { indicator: "02", title: "Sporting" }],
       checkbox: { label: "Prenotazione automatica", checked: true, editable: true },
-      statement: "La prenotazione avverrà in automatico. Va bene?",
+      statement: "Prenoto subito la prima che ha posto. Va bene?",
       action: { id: "c1", label: "Avvia ricerca disponibilità", variant: "primary", action: { type: "command", command: "authorize_search" } },
     };
     renderApp(<WidgetView widget={w} onAction={onAction} />);
@@ -265,6 +265,12 @@ describe("WidgetView: ogni tipo di widget", () => {
     fireEvent.click(box);
     fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
     expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { automatic: false });
+  });
+
+  test("SearchConfirm senza items (messaggio vecchio) con una sola riga: la nota al posto della casella (#159)", () => {
+    renderApp(<WidgetView widget={confirmWith({ items: undefined, rows: [{ indicator: "01", title: "Antistadio" }] })} onAction={vi.fn()} />);
+    expect(screen.queryByRole("checkbox", { name: "Prenotazione automatica" })).not.toBeInTheDocument();
+    expect(screen.getByText("Se c'è posto prenoto subito.")).toBeInTheDocument();
   });
 
   const confirmAction = { id: "c1", label: "Avvia ricerca disponibilità", variant: "primary" as const, action: { type: "command" as const, command: "authorize_search" as const } };

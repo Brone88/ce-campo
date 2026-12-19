@@ -357,8 +357,8 @@ const RECAP = [
   "Prima di partire: Giovedì 14 gennaio · 21:00–22:30 · Calcetto 5 · 90 minuti",
   "• Polisportiva Tre Pioppi (Prima preferenza effettiva · 2 campi · € 60)",
   "• Centro Sportivo La Roggia (Alternativa · 1 campo · € 55)",
-  "La prenotazione avverrà in automatico. Va bene?",
-  "Dimmi sì e parto. Se preferisci scegliere tu, scrivimi «manuale».",
+  "Prenoto subito la prima che ha posto. Va bene?",
+  "Dimmi sì e parto. Se per le altre preferisci decidere tu, scrivimi «manuale».",
 ].join("\n");
 const BOOKED = ["Campo prenotato! #CC-7K4M", "Polisportiva Tre Pioppi · Campo B, giovedì 14 gennaio alle 21:00 (fino alle 22:30)", "Buona partita!"].join("\n");
 
