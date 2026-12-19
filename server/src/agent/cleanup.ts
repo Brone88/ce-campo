@@ -10,14 +10,15 @@
  * `agent_memories.cleanup_due`: lo sweep riprende la persona finché non è fatta (vedi `cleanPerson`). Il lavoro non conta come attività
  * (`saveScope` con `touch: false`).
  */
+import { isDeepStrictEqual } from "node:util";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { bus } from "../domain";
 import { dropMemory, loadMemory, personKey, setCleanupDue } from "./memory";
-import { enqueue } from "./orchestrator";
+import { enqueue } from "./queue";
 import { hasLiveItems } from "./queries";
 import { closeConversationSession } from "./sessions";
-import { loadConversationById, pruneExpiredProposals, purgeScopeFor, resetConversation, saveScope, type Conv, type MatchRefs } from "./state";
+import { MAX_NOTES, loadConversationById, pruneExpiredProposals, purgeScopeFor, resetConversation, saveScope, type Conv, type MatchRefs } from "./state";
 
 /** Una chat è quieta se nessuno ci ha scritto e nessun turno l'ha toccata negli ultimi 15 minuti. */
 export const QUIET_MS = 15 * 60_000;
@@ -76,7 +77,7 @@ async function cleanPerson(userId: string, role: "player" | "gestore", refs: Mat
       await setCleanupDue(userId, role, false);
       return "done";
     }
-    const chats: Array<{ conv: Conv; quiet: boolean }> = [];
+    const chats: Array<{ conv: Conv & { rawScope: unknown }; quiet: boolean; lastAt: number }> = [];
     for (const id of ids) {
       const conv = await loadConversationById(id);
       if (!conv?.userId) continue;
@@ -92,7 +93,7 @@ async function cleanPerson(userId: string, role: "player" | "gestore", refs: Mat
       const idleMs = now.getTime() - lastAt;
       // proposte, bozza e riepilogo non hanno una scadenza utile: bloccano la rotazione solo finché la chat non è ferma da tanto
       const holding = (Object.keys(sc.proposals).length > 0 || !!sc.draft || !!sc.recap) && idleMs < STALE_DRAFT_MS;
-      chats.push({ conv, quiet: idleMs >= QUIET_MS && !holding });
+      chats.push({ conv, quiet: idleMs >= QUIET_MS && !holding, lastAt });
     }
     const deferred = chats.some((c) => !c.quiet);
     const live = chats.some((c) => c.quiet) ? await hasLiveItems(userId, role, now) : true;
@@ -100,6 +101,11 @@ async function cleanPerson(userId: string, role: "player" | "gestore", refs: Mat
     if (!deferred) {
       await dropMemory(userId, role, { scopes: chats.map((c) => c.conv.scope) });
       for (const c of chats) c.conv.scope.chatNotes = [];
+    } else if (!live) {
+      // la memoria resta ma le chat ferme si svuotano: le loro note generali non ancora lette passano alla chat attiva più di recente
+      const heir = chats.filter((c) => !c.quiet).sort((a, b) => b.lastAt - a.lastAt)[0]!.conv.scope;
+      const left = chats.filter((c) => c.quiet).flatMap((c) => c.conv.scope.notes);
+      heir.notes = [...new Set([...left, ...heir.notes])].slice(-MAX_NOTES);
     }
     for (const c of chats) {
       const { conv } = c;
@@ -108,15 +114,31 @@ async function cleanPerson(userId: string, role: "player" | "gestore", refs: Mat
         const [cnt] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, conv.id));
         const n = cnt?.n ?? 0;
         if (n > 0) await closeConversationSession(conv.id, "cleanup");
-        await resetConversation(conv.id);
+        if (n > 0 || conv.rawScope) await resetConversation(conv.id);
         if (n > 0) bus.publish({ type: "chat.message", userId, conversationId: conv.id });
       } else {
-        // c'è altro in programma (o la chat non è quieta): la cronologia resta. Si salva sempre: toglie anche il vecchio `cleanupDue` dello scope.
-        await saveScope(conv, { touch: false });
+        // c'è altro in programma (o la chat non è quieta): la cronologia resta. Si salva solo se è cambiato qualcosa (una persona rimandata torna qui ogni minuto).
+        const saved = (conv.rawScope as { agent?: unknown } | null)?.agent;
+        if (!isDeepStrictEqual(saved, JSON.parse(JSON.stringify(conv.scope)))) await saveScope(conv, { touch: false });
       }
     }
     await setCleanupDue(userId, role, deferred);
     return deferred ? "deferred" : "done";
+  });
+}
+
+/**
+ * Recupero di un account mai provato (D74), subito dopo il commit: in coda, quindi dopo un turno di chi lo aveva registrato ancora in corso,
+ * che altrimenti riscriverebbe messaggi e stato già tolti da `detachUnprovenAccount`. Ciò che scrive il titolare si accoda dopo.
+ */
+export function wipeRecoveredAccount(userId: string): Promise<void> {
+  return enqueue(personKey(userId), async () => {
+    const rows = await db.select({ id: schema.conversations.id }).from(schema.conversations).where(eq(schema.conversations.userId, userId));
+    for (const r of rows) {
+      await closeConversationSession(r.id, "reset");
+      await resetConversation(r.id);
+    }
+    for (const role of ["player", "gestore"] as const) await dropMemory(userId, role);
   });
 }
 

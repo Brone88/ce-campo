@@ -22,6 +22,7 @@ import { db, schema } from "../../db/client";
 import { inShortOperation } from "../../channels/ops";
 import { activateSend, failSend, requestEmailOtp, requestPhoneOtp, requestReauthOtp, reserveSend, verifyEmailOtp, verifyPhoneOtp, verifyReauthOtp, type OtpRequestResult, type OtpVerifyResult } from "../../channels/verify/otp";
 import { findOwnerOfExternal, linkVerifiedEmail } from "../../channels/linking/links";
+import { wipeRecoveredAccount } from "../../agent/cleanup";
 import { detachUnprovenAccount } from "../../channels/linking/recovery";
 import { notifyContactChange } from "../../channels/verify/change-notice";
 import { normalizePhone } from "../../channels/phone";
@@ -284,6 +285,7 @@ export function authRouter(opts: AppOptions): Router {
   r.post("/password/reset", strict, async (req, res) => {
     const body = parse(PasswordResetSchema, req.body);
     const passwordHash = await hash(body.password);
+    let recovered = false;
     const user = await db.transaction(async (tx) => {
       const open = and(eq(verifications.kind, "password_reset"), eq(verifications.codeHash, sha256(body.token)), isNull(verifications.consumedAt), gt(verifications.expiresAt, new Date()));
       const [found] = await tx.select({ userId: verifications.userId }).from(verifications).where(open);
@@ -297,13 +299,14 @@ export function authRouter(opts: AppOptions): Router {
         .returning({ userId: verifications.userId });
       if (!u || !row?.userId) return null;
       // email mai provata: chi ha registrato l'account potrebbe non essere chi ha la casella
-      await detachUnprovenAccount(tx, u.id);
+      recovered = await detachUnprovenAccount(tx, u.id);
       const [existing] = await tx.select({ id: authMethods.id }).from(authMethods).where(and(eq(authMethods.userId, row.userId), eq(authMethods.type, "password")));
       if (existing) await tx.update(authMethods).set({ passwordHash }).where(eq(authMethods.id, existing.id));
       else await tx.insert(authMethods).values({ userId: row.userId, type: "password", passwordHash });
       return u;
     });
     if (!user) return void res.status(400).json({ error: "invalid_or_expired_token" });
+    if (recovered) void wipeRecoveredAccount(user.id).catch((e) => console.error("[auth] recovered account wipe failed:", (e as Error).message));
     await destroyUserSessions(user.id); // chiude le altre sessioni
     await (loginFailures as Partial<RateLimitRequestHandler>).resetKey?.(loginKey(user.email)); // assente coi limitatori spenti
     res.json({ ok: true });
@@ -408,12 +411,13 @@ export function authRouter(opts: AppOptions): Router {
         const [hasGoogle] = await db.select({ id: authMethods.id }).from(authMethods).where(and(eq(authMethods.userId, existing.id), eq(authMethods.type, "google")));
         if (hasGoogle) return void fail("google_email_exists");
         const now = new Date();
+        let recovered = false;
         await db.transaction(async (tx) => {
           if (!existing.emailVerifiedAt) {
             // Chi ha messo la password non ha mai provato la casella, chi arriva da Google si': la password
             // (forse di chi ha pre-registrato l'email altrui) si toglie. Si ricrea da /recupera.
             // Prima di segnare l'email verificata: via anche canali, push, telefono e identita' collegati prima di oggi.
-            await detachUnprovenAccount(tx, existing.id);
+            recovered = await detachUnprovenAccount(tx, existing.id);
             await tx.update(users).set({ emailVerifiedAt: now }).where(eq(users.id, existing.id));
             await tx.delete(authMethods).where(and(eq(authMethods.userId, existing.id), eq(authMethods.type, "password")));
             await linkVerifiedEmail(tx, existing.id, email);
@@ -421,6 +425,7 @@ export function authRouter(opts: AppOptions): Router {
           // dopo la pulizia, che toglie ogni Google collegato prima
           await tx.insert(authMethods).values({ userId: existing.id, type: "google", googleSub: claims.sub!, label: "Google", lastUsedAt: now });
         });
+        if (recovered) void wipeRecoveredAccount(existing.id).catch((e) => console.error("[auth] recovered account wipe failed:", (e as Error).message));
         if (!existing.emailVerifiedAt) await destroyUserSessions(existing.id);
         const cancelled = await cancelPendingDeletion(existing.id);
         await createSession(req, res, existing.id);

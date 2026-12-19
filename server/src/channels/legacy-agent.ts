@@ -5,11 +5,10 @@
 import { brand, env, features } from "../config/env";
 import { db, schema } from "../db/client";
 import { loadMemory, personKey, saveMemoryConversation } from "../agent/memory";
+import { enqueue } from "../agent/queue";
 import { createConversation, createResponse } from "../metering/providers/openai";
 import type { InboundText, InboundTextResult } from "./inbound";
 import { inConversation } from "./ops";
-
-const tails = new Map<string, Promise<unknown>>();
 
 function instructions(): string {
   return [
@@ -35,8 +34,8 @@ async function conversationFor(m: InboundText): Promise<string> {
 }
 
 export function legacyAgentReply(m: InboundText): Promise<InboundTextResult> {
-  const key = personKey(m.user.id);
-  const run = async (): Promise<InboundTextResult> => {
+  // stessa coda dell'agente vero: la memoria è una sola
+  return enqueue(personKey(m.user.id), async (): Promise<InboundTextResult> => {
     if (!features.providers.openai) return { text: null };
     return inConversation({ userId: m.user.id, actorRole: m.user.role, channel: m.channel }, async () => {
       const conv = await conversationFor(m);
@@ -48,13 +47,5 @@ export function legacyAgentReply(m: InboundText): Promise<InboundTextResult> {
       });
       return { text: response.output_text ?? "" };
     });
-  };
-  const prev = tails.get(key) ?? Promise.resolve();
-  const current = prev.catch(() => undefined).then(run);
-  const settled = current.then(() => undefined, () => undefined);
-  tails.set(key, settled);
-  void settled.then(() => {
-    if (tails.get(key) === settled) tails.delete(key);
   });
-  return current;
 }

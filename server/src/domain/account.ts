@@ -6,7 +6,7 @@ import { and, eq, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
 import { cancelUserSubscriptions } from "../billing/cancel";
 import { db, schema } from "../db/client";
 import { sendEmail } from "../metering/providers/resend";
-import { deleteConversation } from "../metering/providers/openai";
+import { deleteListed, listForDeletion } from "../agent/openai-deletions";
 import { domainConfig } from "./config";
 import { cancelSearch } from "./search";
 import { ACTIVE_SEARCH } from "./slots";
@@ -93,14 +93,16 @@ export async function deleteUserAccount(tx: Tx, userId: string): Promise<Deleted
   // la memoria del Joker (D76) sparisce a cascata con l'utente: gli id OpenAI si raccolgono prima
   const memories = await tx.select({ openaiId: agentMemories.openaiConversationId }).from(agentMemories).where(eq(agentMemories.userId, userId));
   // chat_messages a cascata
-  const removedChats = await tx.delete(conversations).where(eq(conversations.userId, userId)).returning({ openaiId: conversations.legacyOpenaiConversationId });
+  await tx.delete(conversations).where(eq(conversations.userId, userId));
+  const openaiConversationIds = memories.map((m) => m.openaiId).filter((id): id is string => Boolean(id));
+  await listForDeletion(tx, openaiConversationIds);
   await tx.delete(users).where(eq(users.id, userId)); // a cascata: metodi di accesso, sessioni, canali, push, preferenze
 
   await audit(tx, { type: "account.deleted", entityType: "user", entityId: userId, payload: { role: u.role } });
   return {
     userId,
     email: u.emailVerifiedAt ? u.email : null,
-    openaiConversationIds: [...new Set([...memories.map((m) => m.openaiId), ...removedChats.map((c) => c.openaiId)].filter((id): id is string => Boolean(id)))],
+    openaiConversationIds,
   };
 }
 
@@ -115,7 +117,7 @@ export async function completeAccountDeletion(d: DeletedAccount): Promise<void> 
   }
   for (const id of d.openaiConversationIds) {
     try {
-      await deleteConversation(id);
+      await deleteListed(id);
     } catch (e) {
       console.error("[account] chat OpenAI non cancellata:", (e as Error).message);
     }

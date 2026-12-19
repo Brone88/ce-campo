@@ -255,7 +255,7 @@ describe("account registrato con l'email di un altro", () => {
     expect((await userOf(u.id)).phoneE164).toBe(phone);
   });
 
-  it("il reset azzera ciò che il Joker ricorda: memoria da azzerare, messaggi e stato delle chat spariscono (D76); con l'email verificata resta tutto", async () => {
+  it("il reset azzera ciò che il Joker ricorda: memoria, messaggi e stato delle chat spariscono (D76); con l'email verificata resta tutto", async () => {
     const seed = async (userId: string) => {
       const [c] = await db.insert(schema.conversations).values({ channel: "pwa", externalKey: `k-${uniq()}`, userId, role: "player", scope: { agent: { proposals: {}, pending: {}, notes: ["dato del precedente"], chatNotes: [] } } }).returning();
       await db.insert(schema.chatMessages).values({ conversationId: c!.id, role: "user", text: "il mio numero è 333" });
@@ -267,7 +267,8 @@ describe("account registrato con l'email di un altro", () => {
     const { u } = await hijacked();
     const c = await seed(u.id);
     await resetPassword(u.email);
-    expect((await mem(u.id)).resetDue).toBe(true);
+    // la pulizia in coda parte subito dopo il commit, senza far aspettare la risposta
+    await vi.waitFor(async () => expect(await mem(u.id)).toMatchObject({ openaiConversationId: null, resetDue: false }));
     expect(await msgs(c.id)).toBe(0);
     expect((await db.select().from(schema.conversations).where(eq(schema.conversations.id, c.id)))[0]!.scope).toBeNull();
     const { u: owner } = await hijacked({ emailVerifiedAt: new Date() });

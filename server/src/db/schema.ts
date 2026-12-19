@@ -841,8 +841,6 @@ export const conversations = pgTable(
     channel: text("channel").notNull(),
     /** Chiave esterna del canale (chat id Telegram, numero WhatsApp, sessione PWA…). */
     externalKey: text("external_key").notNull(),
-    /** Vecchia conversazione OpenAI per chat (D76): ora la memoria sta in `agent_memories`; qui resta solo l'elenco da cancellare, poi la colonna sparisce. */
-    legacyOpenaiConversationId: text("openai_conversation_id"),
     userId: uuid("user_id").references(() => users.id),
     role: text("role", { enum: USER_ROLES }),
     /** Ambito (es. structureId per il gestore). */
@@ -876,6 +874,12 @@ export const agentMemories = pgTable(
   },
   (t) => [uniqueIndex("agent_memories_user_role_uq").on(t.userId, t.role)],
 );
+
+/** Conversazioni OpenAI da cancellare (D76): la riga sparisce solo quando OpenAI conferma. Nessun riferimento alla persona. */
+export const openaiDeletions = pgTable("openai_deletions", {
+  openaiId: text("openai_id").primaryKey(),
+  createdAt: createdAt(),
+});
 
 export const chatMessages = pgTable(
   "chat_messages",

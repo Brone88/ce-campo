@@ -416,10 +416,10 @@ export async function findConversation(channel: AgentChannel, externalKey: strin
 }
 
 /** Una conversazione per id, con lo stato com'è (nessun azzeramento per cambio di utente: chi chiama ha già scelto la riga giusta). */
-export async function loadConversationById(id: string): Promise<(Conv & { lastActivityAt: Date }) | null> {
+export async function loadConversationById(id: string): Promise<(Conv & { lastActivityAt: Date; rawScope: unknown }) | null> {
   const [r] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, id)).limit(1);
   if (!r) return null;
-  return { id: r.id, channel: r.channel, externalKey: r.externalKey, openaiConversationId: null, userId: r.userId, role: r.role, scope: parseScope(r.scope), lastActivityAt: r.lastActivityAt };
+  return { id: r.id, channel: r.channel, externalKey: r.externalKey, openaiConversationId: null, userId: r.userId, role: r.role, scope: parseScope(r.scope), lastActivityAt: r.lastActivityAt, rawScope: r.scope };
 }
 
 /** `touch: false`: lavoro di manutenzione, non attività della chat (non sposta `lastActivityAt`, da cui dipende il «quieta»). */

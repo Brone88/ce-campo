@@ -4,9 +4,9 @@
  * Le chat restano separate solo per ciò che si vede (messaggi, bozza, riepilogo, pulsanti). Tutto ciò che scrive qui gira
  * dentro la coda della persona (`personKey`, vedi orchestrator): le letture fuori coda non fanno mai `dropMemory`.
  */
-import { and, asc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
-import { deleteConversation } from "../metering/providers/openai";
+import { deleteListed, listForDeletion } from "./openai-deletions";
 import { MAX_NOTES, type AgentScope, type Conv } from "./state";
 
 type Role = "player" | "gestore";
@@ -55,7 +55,9 @@ export async function saveMemoryConversation(conv: Pick<Conv, "openaiConversatio
       .values({ userId, role, openaiConversationId: openaiId })
       .onConflictDoUpdate({ target: [schema.agentMemories.userId, schema.agentMemories.role], set: { openaiConversationId: openaiId, updatedAt: new Date() } });
   } catch (e) {
-    await deleteConversation(openaiId);
+    // se è il DB a non rispondere, la cancellazione si prova comunque e sale l'errore originale
+    await listForDeletion(db, [openaiId]).catch(() => undefined);
+    await deleteListed(openaiId).catch(() => undefined);
     throw e;
   }
   if (conv) conv.openaiConversationId = openaiId;
@@ -65,7 +67,7 @@ export async function saveMemoryConversation(conv: Pick<Conv, "openaiConversatio
  * Azzera la memoria. Prima il DB (nessuno la usa più), poi la cancellazione su OpenAI, poi le note di TUTTE le chat della persona
  * (le note descrivono ciò che la memoria non sa più). Gli scope in mano a chi chiama (`scopes`) si svuotano anche in memoria,
  * altrimenti il prossimo `saveScope` li ripristinerebbe. `chatNotes`, azioni e proposte delle chat non si toccano.
- * Se OpenAI non conferma, l'id resta in una chat della persona (vecchia colonna) e lo ritenta il job di pulizia.
+ * L'id da cancellare entra in `openai_deletions` nella stessa transazione: se OpenAI non conferma lo ritenta il job.
  */
 export async function dropMemory(userId: string, role: Role, opts: { scopes?: AgentScope[] } = {}): Promise<void> {
   const old = await db.transaction(async (tx) => {
@@ -75,20 +77,12 @@ export async function dropMemory(userId: string, role: Role, opts: { scopes?: Ag
       .update(schema.agentMemories)
       .set({ openaiConversationId: null, lastChannel: null, noticeKeys: [], resetDue: false, updatedAt: new Date() })
       .where(and(eq(schema.agentMemories.userId, userId), eq(schema.agentMemories.role, role)));
+    if (m.id) await listForDeletion(tx, [m.id]);
     return m.id;
   });
   for (const s of opts.scopes ?? []) s.notes = [];
   await db.execute(sql`update conversations set scope = jsonb_set(scope, '{agent,notes}', '[]'::jsonb) where user_id = ${userId} and role = ${role} and scope -> 'agent' is not null`);
-  if (old && !(await deleteConversation(old))) {
-    // OpenAI non ha confermato: l'id si parcheggia nella vecchia colonna di una chat della persona (libera), il job lo ritenta
-    const [slot] = await db
-      .select({ id: schema.conversations.id })
-      .from(schema.conversations)
-      .where(and(eq(schema.conversations.userId, userId), eq(schema.conversations.role, role), isNull(schema.conversations.legacyOpenaiConversationId)))
-      .orderBy(asc(schema.conversations.createdAt))
-      .limit(1);
-    if (slot) await db.update(schema.conversations).set({ legacyOpenaiConversationId: old }).where(eq(schema.conversations.id, slot.id));
-  }
+  if (old) await deleteListed(old);
 }
 
 /** Pulizia di fine partita rimandata (o ripresa): il job guarda queste righe. */
@@ -148,27 +142,4 @@ export async function takeNotesFromOtherChats(conv: Conv, userId: string, role: 
   if (taken.length === 0) return;
   const own = conv.scope.notes;
   conv.scope.notes = [...taken.filter((n) => !own.includes(n)), ...own].slice(-MAX_NOTES);
-}
-
-/**
- * Conversazioni OpenAI vecchie (una per chat, prima della memoria unica) o rimaste dopo una cancellazione non confermata:
- * il job le cancella, `limit` per giro; la colonna si svuota solo se OpenAI conferma o risponde 404.
- */
-export async function drainLegacyConversations(limit = 50, only?: string[]): Promise<number> {
-  const rows = await db
-    .select({ id: schema.conversations.id, openai: schema.conversations.legacyOpenaiConversationId })
-    .from(schema.conversations)
-    .where(and(isNotNull(schema.conversations.legacyOpenaiConversationId), only ? inArray(schema.conversations.id, only) : undefined))
-    // ordine casuale: righe che falliscono sempre non bloccano le altre
-    .orderBy(sql`random()`)
-    .limit(limit);
-  let done = 0;
-  for (const r of rows) {
-    if (!r.openai) continue;
-    if (await deleteConversation(r.openai)) {
-      await db.update(schema.conversations).set({ legacyOpenaiConversationId: null }).where(and(eq(schema.conversations.id, r.id), eq(schema.conversations.legacyOpenaiConversationId, r.openai)));
-      done++;
-    }
-  }
-  return done;
 }

@@ -351,6 +351,34 @@ describe.skipIf(!hasDb)("S5: pulizia della sessione all'orario della partita", (
     expect(deleted).toContain(remote);
   });
 
+  it("chat ferma svuotata mentre un'altra è attiva: le note non ancora lette passano a quella attiva, quelle legate alla chat no", async () => {
+    const start = slot(112, 20);
+    const x = await booked(start);
+    const now = min(start, 1);
+    const stale = await conv(x.p.id, "player", { channel: "telegram", scope: { notes: ["avviso non letto"], chatNotes: ["solo qui"] }, lastActivityAt: min(now, -60) });
+    const active = await conv(x.p.id, "player", { scope: { notes: ["già qui"] }, lastActivityAt: min(now, -5) });
+    await sweepSessionCleanups(now, { bookingIds: [x.b.id], userIds: [x.p.id] });
+    expect((await reload(stale.id)).scope).toBeNull();
+    const a = agentOf(await reload(active.id)) as unknown as { notes: string[]; chatNotes: string[] };
+    expect(a.notes).toEqual(["avviso non letto", "già qui"]);
+    expect(a.chatNotes).toEqual([]);
+  });
+
+  it("persona rimandata: i giri successivi senza novità non riscrivono le chat", async () => {
+    const start = slot(113, 20);
+    const x = await booked(start);
+    const now = min(start, 1);
+    const stale = await conv(x.p.id, "player", { channel: "telegram", lastActivityAt: min(now, -60) });
+    const active = await conv(x.p.id, "player", { lastActivityAt: min(now, -5) });
+    await sweepSessionCleanups(now, { bookingIds: [x.b.id], userIds: [x.p.id] });
+    // xmin cambia a ogni scrittura della riga
+    const versions = async () => (await db.execute(sql`select id, xmin::text as v from conversations where id in (${stale.id}, ${active.id}) order by id`)).rows;
+    const first = await versions();
+    await sweepSessionCleanups(min(now, 1), { userIds: [x.p.id] });
+    expect(await versions()).toEqual(first);
+    expect((await memOf(x.p.id, "player"))!.cleanupDue).toBe(true);
+  });
+
   it("chat già vuota: niente eventi né chiusure; nessuna memoria e nessuna chat: niente lavoro e i segni si spengono; il vecchio cleanupDue dello scope si riprende", async () => {
     const start = slot(115, 20);
     const x = await booked(start);

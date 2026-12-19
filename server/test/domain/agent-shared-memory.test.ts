@@ -7,12 +7,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { World, bookingOfSearch, closeDb, db, delegate, hasDb, migrateOnce, resetConfig, schema, search, slot } from "./helpers";
 import { MAX_ROUNDS, armGestoreConflictConfirmation, handleTurn, recordGestoreNote, recordNotice, resetChat } from "../../src/agent";
 import { recordBookingRetried } from "../../src/agent/orchestrator";
 import { buildInstructions } from "../../src/agent/prompt";
-import { dropMemory, drainLegacyConversations, loadMemory, saveMemoryConversation } from "../../src/agent/memory";
+import { dropMemory, loadMemory, personKey, saveMemoryConversation } from "../../src/agent/memory";
+import { drainDeletions, listForDeletion } from "../../src/agent/openai-deletions";
+import { wipeRecoveredAccount } from "../../src/agent/cleanup";
+import { enqueue } from "../../src/agent/queue";
+import * as provider from "../../src/metering/providers/openai";
 import { loadConversation } from "../../src/agent/state";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
 import { sent } from "../fakes/providers";
@@ -426,21 +430,52 @@ describe.skipIf(!hasDb)("memoria unica del Joker (#160)", () => {
     expect((await memory(p.id))!.resetDue).toBe(false);
   });
 
-  it("drenaggio delle conversazioni vecchie: 50 per giro (qui 2), la colonna si svuota solo se confermato", async () => {
+  it("cancellazione OpenAI non confermata: l'id resta in elenco e il job lo ritenta finché riesce", async () => {
     const p = await w.player();
-    const ids: string[] = [];
-    const legacy: string[] = [];
-    for (let i = 0; i < 3; i++) {
-      const lid = `legacy_${randomUUID()}`;
-      legacy.push(lid);
-      const [c] = await db.insert(schema.conversations).values({ channel: "telegram", externalKey: `tg-${randomUUID()}`, userId: p.id, role: "player", legacyOpenaiConversationId: lid }).returning();
-      ids.push(c!.id);
+    const id = `conv_${randomUUID()}`;
+    const listed = async () => (await db.select().from(schema.openaiDeletions).where(eq(schema.openaiDeletions.openaiId, id))).length;
+    await db.insert(schema.agentMemories).values({ userId: p.id, role: "player", openaiConversationId: id });
+    const spy = vi.spyOn(provider, "deleteConversation").mockResolvedValue(false);
+    try {
+      await dropMemory(p.id, "player"); // la persona non ha nessuna chat: l'id non si perde lo stesso
+      expect((await memory(p.id))!.openaiConversationId).toBeNull();
+      expect(await listed()).toBe(1);
+      expect(await drainDeletions(50, [id])).toBe(0);
+      expect(await listed()).toBe(1);
+    } finally {
+      spy.mockRestore();
     }
-    expect(await drainLegacyConversations(2, ids)).toBe(2);
-    const left = (await db.select().from(schema.conversations).where(eq(schema.conversations.userId, p.id))).filter((c) => c.legacyOpenaiConversationId);
-    expect(left).toHaveLength(1);
-    expect(legacy.filter((l) => sent.deletedConversations.includes(l))).toHaveLength(2);
-    expect(await drainLegacyConversations(2, ids)).toBe(1);
+    expect(await drainDeletions(50, [id])).toBe(1);
+    expect(await listed()).toBe(0);
+    expect(sent.deletedConversations).toContain(id);
+  });
+
+  it("le cancellazioni in elenco vanno a gruppi", async () => {
+    const ids = Array.from({ length: 3 }, () => `conv_${randomUUID()}`);
+    await listForDeletion(db, ids);
+    expect(await drainDeletions(2, ids)).toBe(2);
+    expect(await drainDeletions(2, ids)).toBe(1);
+  });
+
+  it("recupero di un account mai provato: un turno ancora in corso non riporta messaggi, stato o memoria; ciò che arriva dopo resta", async () => {
+    const p = await w.player();
+    // il secondo passo è la revisione della sessione chiusa (classificatore), non un turno
+    const fake = fakeOpenAI([ok("Ciao, vecchio!"), ok("{}"), ok("Ciao, titolare!")]);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const blocker = enqueue(personKey(p.id), () => gate);
+    const before = say(p.id, "sono chi lo aveva registrato");
+    const wiped = wipeRecoveredAccount(p.id);
+    const after = say(p.id, "sono il titolare");
+    release();
+    await Promise.all([blocker, before, wiped, after]);
+    const c = (await chat("pwa", p.id))!;
+    const texts = (await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, c.id))).map((m) => m.text);
+    expect(texts.sort()).toEqual(["Ciao, titolare!", "sono il titolare"]);
+    expect(fake.calls[2]!.conversation).toBe(fake.created[1]); // memoria nuova
+    expect(sent.deletedConversations).toContain(fake.created[0]);
+    const sessions = await db.select().from(schema.agentSessions).where(eq(schema.agentSessions.conversationId, c.id));
+    expect(sessions.map((s) => s.endReason).sort()).toEqual([null, "reset"].sort());
   });
 
   it("deleteConversation: 404 conta come cancellata, altri errori no", async () => {
