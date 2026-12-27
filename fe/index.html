@@ -12,7 +12,7 @@
     <meta name="theme-color" content="#f6f6ef">
     <link rel="icon" href="favicon.ico?v=3" sizes="48x48">
     <link rel="icon" href="favicon.svg?v=3" type="image/svg+xml">
-    <link rel="stylesheet" href="styles.css?v=132">
+    <link rel="stylesheet" href="styles.css?v=169b">
   </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -26,6 +26,9 @@
         <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
         <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
         <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+        <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
+        <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14"/><path d="M15 5v14"/></symbol>
+        <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
       </defs>
     </svg>
 
@@ -50,8 +53,20 @@
 
     <main id="contenuto">
       <section class="band hero" id="top">
+        <div class="hero-media">
+          <video class="hero-video" muted loop playsinline preload="none" poster="assets/video/cecampo-hero.jpg" width="1880" height="1080" aria-label="Video: un gestore sommerso dalle telefonate e dal registro di carta, poi il Joker pensa al calendario e lui torna a giocare">
+            <source src="assets/video/cecampo-hero-mobile.mp4" type="video/mp4" media="(max-width: 767px)">
+            <source src="assets/video/cecampo-hero.mp4" type="video/mp4">
+          </video>
+          <button class="hero-round hero-toggle" type="button" aria-label="Riproduci il video" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
+          </button>
+          <a class="hero-round hero-cue" href="#inizio" aria-label="Scorri">
+            <svg class="icon" aria-hidden="true"><use href="#i-arrow-down"/></svg>
+          </a>
+        </div>
         <div class="wrap hero-grid">
-          <div class="hero-intro">
+          <div class="hero-intro" id="inizio">
             <p class="eyebrow">TU PENSA A GIOCARE</p>
             <h1 class="hero-title">
               <span class="hero-line">Tu dici quando.</span>
@@ -490,6 +505,6 @@
     </footer>
 
     <script src="config.js?v=132"></script>
-    <script src="main.js?v=132"></script>
+    <script src="main.js?v=169b"></script>
   </body>
 </html>

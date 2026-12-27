@@ -290,6 +290,81 @@
     });
   }
 
+  // video dell'hero: muto in loop, fermo fuori schermo; con «riduci movimento» o risparmio dati parte solo dal pulsante
+  (function () {
+    var video = document.querySelector(".hero-video");
+    var toggle = document.querySelector(".hero-toggle");
+    if (!video || !toggle) return;
+    var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var saver = navigator.connection && navigator.connection.saveData;
+    var wanted = !calm && !saver;
+    var visible = true;
+    function paint() {
+      toggle.setAttribute("aria-label", video.paused ? "Riproduci il video" : "Metti in pausa il video");
+      toggle.querySelector("use").setAttribute("href", video.paused ? "#i-play" : "#i-pause");
+    }
+    function sync() {
+      if (!wanted || !visible) { video.pause(); return; }
+      var started = video.play();
+      // autoplay negato dal browser: resta la copertina con il pulsante
+      if (started) started.catch(paint);
+    }
+    video.muted = true;
+    video.addEventListener("play", paint);
+    video.addEventListener("pause", paint);
+    toggle.addEventListener("click", function () { wanted = video.paused; sync(); });
+    toggle.hidden = false;
+    paint();
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(function (entries) {
+        visible = entries[entries.length - 1].isIntersecting;
+        sync();
+      }).observe(video);
+    } else {
+      sync();
+    }
+  })();
+
+  // l'entrata del campo (pallone, segnaposto, etichette) parte quando il campo si vede
+  (function () {
+    var visual = document.querySelector(".hero-visual");
+    if (!visual || !("IntersectionObserver" in window)) return;
+    visual.classList.add("is-waiting");
+    var seen = new IntersectionObserver(function (entries) {
+      if (!entries[entries.length - 1].isIntersecting) return;
+      visual.classList.remove("is-waiting");
+      seen.disconnect();
+    }, { threshold: 0.3 });
+    seen.observe(visual);
+  })();
+
+  // il video va in ombra man mano che si scorre: piena dopo il 60% della sua altezza, tutta sotto i 1200px dove il testo lo copre per intero
+  (function () {
+    var media = document.querySelector(".hero-media");
+    if (!media) return;
+    var wide = window.matchMedia("(min-width: 1200px)");
+    var frame = 0;
+    function shade() {
+      frame = 0;
+      var progress = window.scrollY / (media.offsetHeight * (wide.matches ? 0.6 : 1));
+      media.style.setProperty("--shade", Math.min(1, Math.max(0, progress)).toFixed(3));
+    }
+    function queue() { if (!frame) frame = requestAnimationFrame(shade); }
+    window.addEventListener("scroll", queue, { passive: true });
+    window.addEventListener("resize", queue);
+    shade();
+  })();
+
+  // la freccia sparisce appena la scheda del titolo entra nello schermo: dopo spunterebbe da dietro il campo
+  (function () {
+    var cue = document.querySelector(".hero-cue");
+    var intro = document.querySelector(".hero-intro");
+    if (!cue || !intro || !("IntersectionObserver" in window)) return;
+    new IntersectionObserver(function (entries) {
+      cue.classList.toggle("is-done", entries[entries.length - 1].isIntersecting);
+    }).observe(intro);
+  })();
+
   // campo dell'hero: leggera inclinazione che segue il puntatore (solo con hover e senza «riduci movimento»)
   (function () {
     var visual = document.querySelector(".hero-visual");
