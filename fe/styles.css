@@ -205,6 +205,7 @@ br.wide { display: none; }
 .hero-round::after { content: ""; display: inline-block; height: 100%; vertical-align: middle; }
 .hero-round .icon { width: 20px; vertical-align: middle; }
 .hero-toggle { top: 12px; right: 12px; }
+.hero-sound { top: 12px; right: 64px; }
 .hero-cue { display: none; }
 .hero-cue.is-done { visibility: hidden; }
 .hero-grid {
@@ -214,6 +215,7 @@ br.wide { display: none; }
 @media (min-width: 768px) {
   .hero-media { aspect-ratio: 16 / 9; max-height: calc(100vh - var(--height-header)); }
   .hero-toggle { top: 20px; right: 20px; }
+  .hero-sound { top: 20px; right: 72px; }
   .hero-grid { padding-top: 64px; }
 }
 @media (min-width: 1200px) {

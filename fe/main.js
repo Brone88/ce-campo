@@ -290,6 +290,9 @@
     });
   }
 
+  // la imposta il video dell'hero, la chiama l'ombra: più è scuro, più l'audio è basso
+  var heroFade = function () {};
+
   // video dell'hero: muto in loop, fermo fuori schermo; con «riduci movimento» o risparmio dati parte solo dal pulsante
   (function () {
     var video = document.querySelector(".hero-video");
@@ -299,6 +302,14 @@
     var saver = navigator.connection && navigator.connection.saveData;
     var wanted = !calm && !saver;
     var visible = true;
+    var sound = document.querySelector(".hero-sound");
+    // con l'audio acceso il video fa un solo giro, poi torna muto e in loop
+    function setSound(on) {
+      video.muted = !on;
+      video.loop = !on;
+      sound.setAttribute("aria-label", on ? "Disattiva l’audio del video" : "Attiva l’audio del video");
+      sound.querySelector("use").setAttribute("href", on ? "#i-volume" : "#i-volume-off");
+    }
     function paint() {
       toggle.setAttribute("aria-label", video.paused ? "Riproduci il video" : "Metti in pausa il video");
       toggle.querySelector("use").setAttribute("href", video.paused ? "#i-play" : "#i-pause");
@@ -309,7 +320,23 @@
       // autoplay negato dal browser: resta la copertina con il pulsante
       if (started) started.catch(paint);
     }
-    video.muted = true;
+    setSound(false);
+    sound.addEventListener("click", function () {
+      var on = video.muted;
+      setSound(on);
+      if (!on) return;
+      video.currentTime = 0;
+      wanted = true;
+      sync();
+    });
+    video.addEventListener("ended", function () { setSound(false); sync(); });
+    heroFade = function (shade) {
+      var volume = 1 - shade;
+      video.volume = volume;
+      // iPhone ignora il volume deciso dalla pagina: a video scuro si spegne
+      if (shade === 1 && !video.muted && video.volume !== volume) setSound(false);
+    };
+    sound.hidden = false;
     video.addEventListener("play", paint);
     video.addEventListener("pause", paint);
     toggle.addEventListener("click", function () { wanted = video.paused; sync(); });
@@ -347,7 +374,9 @@
     function shade() {
       frame = 0;
       var progress = window.scrollY / (media.offsetHeight * (wide.matches ? 0.6 : 1));
-      media.style.setProperty("--shade", Math.min(1, Math.max(0, progress)).toFixed(3));
+      progress = Math.min(1, Math.max(0, progress));
+      media.style.setProperty("--shade", progress.toFixed(3));
+      heroFade(progress);
     }
     function queue() { if (!frame) frame = requestAnimationFrame(shade); }
     window.addEventListener("scroll", queue, { passive: true });
