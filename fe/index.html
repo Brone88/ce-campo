@@ -12,7 +12,7 @@
     <meta name="theme-color" content="#f6f6ef">
     <link rel="icon" href="favicon.ico?v=3" sizes="48x48">
     <link rel="icon" href="favicon.svg?v=3" type="image/svg+xml">
-    <link rel="stylesheet" href="styles.css?v=169c">
+    <link rel="stylesheet" href="styles.css?v=169d">
   </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -26,7 +26,6 @@
         <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
         <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
         <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
-        <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
         <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14"/><path d="M15 5v14"/></symbol>
         <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></symbol>
         <symbol id="i-volume-off" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/></symbol>
@@ -55,23 +54,8 @@
 
     <main id="contenuto">
       <section class="band hero" id="top">
-        <div class="hero-media">
-          <video class="hero-video" muted loop playsinline preload="none" poster="assets/video/cecampo-hero.jpg" width="1880" height="1080" aria-label="Video: un gestore sommerso dalle telefonate e dal registro di carta, poi il Joker pensa al calendario e lui torna a giocare">
-            <source src="assets/video/cecampo-hero-mobile.mp4?v=2" type="video/mp4" media="(max-width: 767px)">
-            <source src="assets/video/cecampo-hero.mp4?v=2" type="video/mp4">
-          </video>
-          <button class="hero-round hero-toggle" type="button" aria-label="Riproduci il video" hidden>
-            <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
-          </button>
-          <button class="hero-round hero-sound" type="button" aria-label="Attiva l’audio del video" hidden>
-            <svg class="icon" aria-hidden="true"><use href="#i-volume-off"/></svg>
-          </button>
-          <a class="hero-round hero-cue" href="#inizio" aria-label="Scorri">
-            <svg class="icon" aria-hidden="true"><use href="#i-arrow-down"/></svg>
-          </a>
-        </div>
         <div class="wrap hero-grid">
-          <div class="hero-intro" id="inizio">
+          <div class="hero-intro">
             <p class="eyebrow">TU PENSA A GIOCARE</p>
             <h1 class="hero-title">
               <span class="hero-line">Tu dici quando.</span>
@@ -86,19 +70,17 @@
             <p class="hero-note">Nell’app, su WhatsApp e su Telegram. Un progetto Digital Mop.</p>
           </div>
 
-          <div class="hero-visual" role="img" data-label-template="Un campo da calcio a 5 in prospettiva, con un pallone e il segnaposto di C’è Campo piantato a centrocampo. Esempio: un giocatore chiede un campo per giovedì alle 21 e {mid} lo prenota ai Tre Pioppi." aria-label="Un campo da calcio a 5 in prospettiva, con un pallone e il segnaposto di C’è Campo piantato a centrocampo. Esempio: un giocatore chiede un campo per giovedì alle 21 e il Joker lo prenota ai Tre Pioppi.">
-            <div class="pitch3d" aria-hidden="true">
-              <img class="pitch3d-field" src="assets/pitch-field.svg?v=132" alt="" width="850" height="465">
-              <span class="pitch3d-shadow pitch3d-shadow--pin"></span>
-              <span class="pitch3d-shadow pitch3d-shadow--ball"></span>
-              <img class="pitch3d-ball" src="assets/pitch-ball.svg?v=132" alt="" width="120" height="120">
-              <img class="pitch3d-pin" src="assets/pitch-pin.svg?v=132" alt="" width="208" height="328">
-              <div class="hero-bubble">
-                <p class="hero-bubble-eyebrow">TU</p>
-                <p>Calcio a 5 giovedì alle 21?</p>
-              </div>
-              <p class="pitch3d-tag"><span class="pitch3d-tag-name">Tre Pioppi</span><span class="chip chip--booked">✓ Prenotato</span></p>
-            </div>
+          <div class="hero-media">
+            <video class="hero-video" muted loop playsinline preload="none" poster="assets/video/cecampo-hero.jpg" width="1880" height="1080" aria-label="Video: un gestore sommerso dalle telefonate e dal registro di carta, poi il Joker pensa al calendario e lui torna a giocare">
+              <source src="assets/video/cecampo-hero-mobile.mp4?v=3" type="video/mp4" media="(max-width: 767px)">
+              <source src="assets/video/cecampo-hero.mp4?v=2" type="video/mp4">
+            </video>
+            <button class="hero-round hero-toggle" type="button" aria-label="Riproduci il video" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
+            </button>
+            <button class="hero-round hero-sound" type="button" aria-label="Attiva l’audio del video" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#i-volume-off"/></svg>
+            </button>
           </div>
         </div>
       </section>
@@ -510,6 +492,6 @@
     </footer>
 
     <script src="config.js?v=132"></script>
-    <script src="main.js?v=169c"></script>
+    <script src="main.js?v=169d"></script>
   </body>
 </html>

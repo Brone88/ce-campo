@@ -290,9 +290,6 @@
     });
   }
 
-  // la imposta il video dell'hero, la chiama l'ombra: più è scuro, più l'audio è basso
-  var heroFade = function () {};
-
   // video dell'hero: muto in loop, fermo fuori schermo; con «riduci movimento» o risparmio dati parte solo dal pulsante
   (function () {
     var video = document.querySelector(".hero-video");
@@ -330,12 +327,6 @@
       sync();
     });
     video.addEventListener("ended", function () { setSound(false); sync(); });
-    heroFade = function (shade) {
-      var volume = 1 - shade;
-      video.volume = volume;
-      // iPhone ignora il volume deciso dalla pagina: a video scuro si spegne
-      if (shade === 1 && !video.muted && video.volume !== volume) setSound(false);
-    };
     sound.hidden = false;
     video.addEventListener("play", paint);
     video.addEventListener("pause", paint);
@@ -350,73 +341,6 @@
     } else {
       sync();
     }
-  })();
-
-  // l'entrata del campo (pallone, segnaposto, etichette) parte quando il campo si vede
-  (function () {
-    var visual = document.querySelector(".hero-visual");
-    if (!visual || !("IntersectionObserver" in window)) return;
-    visual.classList.add("is-waiting");
-    var seen = new IntersectionObserver(function (entries) {
-      if (!entries[entries.length - 1].isIntersecting) return;
-      visual.classList.remove("is-waiting");
-      seen.disconnect();
-    }, { threshold: 0.3 });
-    seen.observe(visual);
-  })();
-
-  // il video va in ombra man mano che si scorre: piena dopo il 60% della sua altezza, tutta sotto i 1200px dove il testo lo copre per intero
-  (function () {
-    var media = document.querySelector(".hero-media");
-    if (!media) return;
-    var wide = window.matchMedia("(min-width: 1200px)");
-    var frame = 0;
-    function shade() {
-      frame = 0;
-      var progress = window.scrollY / (media.offsetHeight * (wide.matches ? 0.6 : 1));
-      progress = Math.min(1, Math.max(0, progress));
-      media.style.setProperty("--shade", progress.toFixed(3));
-      heroFade(progress);
-    }
-    function queue() { if (!frame) frame = requestAnimationFrame(shade); }
-    window.addEventListener("scroll", queue, { passive: true });
-    window.addEventListener("resize", queue);
-    shade();
-  })();
-
-  // la freccia sparisce appena la scheda del titolo entra nello schermo: dopo spunterebbe da dietro il campo
-  (function () {
-    var cue = document.querySelector(".hero-cue");
-    var intro = document.querySelector(".hero-intro");
-    if (!cue || !intro || !("IntersectionObserver" in window)) return;
-    new IntersectionObserver(function (entries) {
-      cue.classList.toggle("is-done", entries[entries.length - 1].isIntersecting);
-    }).observe(intro);
-  })();
-
-  // campo dell'hero: leggera inclinazione che segue il puntatore (solo con hover e senza «riduci movimento»)
-  (function () {
-    var visual = document.querySelector(".hero-visual");
-    if (!visual || !window.matchMedia) return;
-    if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
-    var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
-    var frame = 0;
-    function set(x, y) {
-      visual.style.setProperty("--tx", x.toFixed(3));
-      visual.style.setProperty("--ty", y.toFixed(3));
-    }
-    visual.addEventListener("pointermove", function (e) {
-      if (calm.matches || frame) return;
-      frame = requestAnimationFrame(function () {
-        frame = 0;
-        var r = visual.getBoundingClientRect();
-        set(((e.clientX - r.left) / r.width - 0.5) * 2, ((e.clientY - r.top) / r.height - 0.5) * 2);
-      });
-    });
-    visual.addEventListener("pointerleave", function () {
-      if (frame) { cancelAnimationFrame(frame); frame = 0; }
-      set(0, 0);
-    });
   })();
 
   loadConfig();
