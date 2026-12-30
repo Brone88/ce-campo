@@ -343,5 +343,32 @@
     }
   })();
 
+  // menu su telefono: si chiude scegliendo una voce, toccando fuori o con Esc
+  (function () {
+    var toggle = document.querySelector(".menu-toggle");
+    var menu = document.getElementById("site-menu");
+    if (!toggle || !menu) return;
+    function setOpen(on) {
+      menu.hidden = !on;
+      toggle.setAttribute("aria-expanded", String(on));
+      toggle.setAttribute("aria-label", on ? "Chiudi il menu" : "Apri il menu");
+      toggle.querySelector("use").setAttribute("href", on ? "#i-x" : "#i-menu");
+    }
+    toggle.addEventListener("click", function () { setOpen(menu.hidden); });
+    menu.addEventListener("click", function (e) { if (e.target.closest("a")) setOpen(false); });
+    document.addEventListener("click", function (e) {
+      if (!menu.hidden && !e.target.closest(".site-header")) setOpen(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || menu.hidden) return;
+      setOpen(false);
+      toggle.focus();
+    });
+    window.addEventListener("resize", function () {
+      if (!menu.hidden && window.innerWidth >= 768) setOpen(false);
+    });
+    toggle.hidden = false;
+  })();
+
   loadConfig();
 })();
