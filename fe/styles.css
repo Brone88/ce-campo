@@ -381,7 +381,7 @@ br.wide { display: none; }
 .plan-audience { font-size: 13px; font-weight: 700; color: var(--color-muted); }
 .plan-name { margin-top: 8px; font-size: 20px; font-weight: 700; }
 .plan-price { margin-top: 16px; min-height: 88px; }
-.plan-figure { font-family: var(--font-display); font-size: 44px; font-weight: 500; letter-spacing: -0.01em; line-height: 1.1; color: var(--color-text); }
+.plan-figure { font-family: var(--font-display); font-size: 44px; font-weight: 500; font-variant-numeric: lining-nums; letter-spacing: -0.01em; line-height: 1.1; color: var(--color-text); }
 .plan-figure.is-text { font-size: 32px; }
 .plan-period { margin-left: 8px; font-size: 14px; color: var(--color-muted); }
 .plan-terms { margin-top: 4px; font-size: 12px; color: var(--color-muted); }
